@@ -151,17 +151,19 @@ export function getSellerInvoiceProfile(raw = process.env) {
     return s || null;
   };
   const gstin = trimOrNull(raw.SELLER_GSTIN)?.toUpperCase() || null;
+  const pan = trimOrNull(raw.SELLER_PAN)?.toUpperCase() || null;
 
   return {
     legalName: trimOrNull(raw.SELLER_LEGAL_NAME) || 'Japaika',
     gstin,
+    pan,
     addressLine1: trimOrNull(raw.SELLER_ADDRESS_LINE1),
     addressLine2: trimOrNull(raw.SELLER_ADDRESS_LINE2),
     city: trimOrNull(raw.SELLER_CITY),
     state: trimOrNull(raw.SELLER_STATE),
     postalCode: trimOrNull(raw.SELLER_POSTAL_CODE),
     country: (trimOrNull(raw.SELLER_COUNTRY) || 'IN').toUpperCase(),
-    email: trimOrNull(raw.SELLER_EMAIL) || 'support@japaika.example',
+    email: trimOrNull(raw.SELLER_EMAIL),
     phone: trimOrNull(raw.SELLER_PHONE),
   };
 }
@@ -450,14 +452,9 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
   };
 }
 
-export async function getCustomerOrderInvoice(userId, orderNumber) {
-  const normalized = String(orderNumber).trim().toUpperCase();
-
+async function resolveOrderInvoice(orderWhere) {
   let order = await Order.findOne({
-    where: {
-      orderNumber: normalized,
-      userId,
-    },
+    where: orderWhere,
     include: [
       { model: OrderItem, as: 'items' },
       { model: User, as: 'user', attributes: ['id', 'email'] },
@@ -480,7 +477,7 @@ export async function getCustomerOrderInvoice(userId, orderNumber) {
   if (!order.invoiceNumber) {
     await sequelize.transaction(async (transaction) => {
       const lockedOrder = await Order.findOne({
-        where: { id: order.id, userId },
+        where: { id: order.id },
         lock: transaction.LOCK.UPDATE,
         transaction,
       });
@@ -504,6 +501,16 @@ export async function getCustomerOrderInvoice(userId, orderNumber) {
   return {
     invoice: buildInvoiceData(order),
   };
+}
+
+export async function getCustomerOrderInvoice(userId, orderNumber) {
+  const normalized = String(orderNumber).trim().toUpperCase();
+  return resolveOrderInvoice({ orderNumber: normalized, userId });
+}
+
+export async function getInternalOrderInvoice(orderNumber) {
+  const normalized = String(orderNumber).trim().toUpperCase();
+  return resolveOrderInvoice({ orderNumber: normalized });
 }
 
 function formatDateShort(iso) {
@@ -606,6 +613,10 @@ export function renderInvoicePdfBuffer(invoice) {
     }
     if (invoice.seller.gstin) {
       doc.text(`GSTIN: ${invoice.seller.gstin}`, pageLeft, sellerY, { width: colWidth });
+      sellerY = doc.y + 1;
+    }
+    if (invoice.seller.pan) {
+      doc.text(`PAN: ${invoice.seller.pan}`, pageLeft, sellerY, { width: colWidth });
       sellerY = doc.y + 1;
     }
     if (invoice.seller.email) {

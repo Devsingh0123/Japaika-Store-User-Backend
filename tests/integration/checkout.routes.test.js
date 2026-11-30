@@ -28,6 +28,8 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
   const TEST_KEY_ID = 'rzp_test_japaika_key_id';
   const TEST_KEY_SECRET = 'rzp_test_japaika_secret_key_32_chars';
   const TEST_WEBHOOK_SECRET = 'rzp_test_japaika_webhook_secret_32';
+  const TEST_INTERNAL_API_KEY = 'test_internal_invoice_api_key_at_least_32_chars_long';
+  let prevInternalApiKey;
 
   const createdOrderIds = [];
   const createdProductIds = [];
@@ -56,9 +58,11 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
   let secondIssuedInvoiceNumber = null;
 
   before(async () => {
+    prevInternalApiKey = process.env.INTERNAL_API_KEY;
     process.env.RAZORPAY_KEY_ID = TEST_KEY_ID;
     process.env.RAZORPAY_KEY_SECRET = TEST_KEY_SECRET;
     process.env.RAZORPAY_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
+    process.env.INTERNAL_API_KEY = TEST_INTERNAL_API_KEY;
 
     fyBeforeTests = getIndianFinancialYear(new Date());
     const [seqRows] = await sequelize.query(
@@ -265,6 +269,8 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
         );
       }
     }
+    if (prevInternalApiKey === undefined) delete process.env.INTERNAL_API_KEY;
+    else process.env.INTERNAL_API_KEY = prevInternalApiKey;
     await sequelize.close();
   });
 
@@ -667,5 +673,81 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
       .send({ reason: 'Too late to cancel' });
     assert.equal(shippedCancelRes.status, 409);
     assert.equal(shippedCancelRes.body.error.code, 'ORDER_CANNOT_BE_CANCELLED');
+
+    // 8. Internal Admin Invoice Proxy endpoints (/api/v1/internal/orders/:orderNumber/invoice & /pdf)
+    // 8a. Rejects missing or wrong X-Internal-Api-Key with 401 UNAUTHORIZED
+    const missingKeyRes = await request(app).get(
+      `/api/v1/internal/orders/${usOrderNumber}/invoice`
+    );
+    assert.equal(missingKeyRes.status, 401);
+    assert.equal(missingKeyRes.body.error.code, 'UNAUTHORIZED');
+
+    const wrongKeyRes = await request(app)
+      .get(`/api/v1/internal/orders/${usOrderNumber}/invoice`)
+      .set('X-Internal-Api-Key', 'wrong_internal_key_at_least_32_characters_long');
+    assert.equal(wrongKeyRes.status, 401);
+    assert.equal(wrongKeyRes.body.error.code, 'UNAUTHORIZED');
+
+    // 8b. Returns 503 INTERNAL_API_UNCONFIGURED when INTERNAL_API_KEY is unset
+    process.env.INTERNAL_API_KEY = '';
+    const unconfiguredRes = await request(app)
+      .get(`/api/v1/internal/orders/${usOrderNumber}/invoice`)
+      .set('X-Internal-Api-Key', TEST_INTERNAL_API_KEY);
+    assert.equal(unconfiguredRes.status, 503);
+    assert.equal(unconfiguredRes.body.error.code, 'INTERNAL_API_UNCONFIGURED');
+    process.env.INTERNAL_API_KEY = TEST_INTERNAL_API_KEY;
+
+    // 8c. Rejects pending_payment order (409) and unknown order (404)
+    const internalPendingRes = await request(app)
+      .get(`/api/v1/internal/orders/${pendingOrder.orderNumber}/invoice`)
+      .set('X-Internal-Api-Key', TEST_INTERNAL_API_KEY);
+    assert.equal(internalPendingRes.status, 409);
+    assert.equal(internalPendingRes.body.error.code, 'INVOICE_UNAVAILABLE');
+
+    const internalMissingRes = await request(app)
+      .get('/api/v1/internal/orders/JPK-20990101-NOTFND/invoice')
+      .set('X-Internal-Api-Key', TEST_INTERNAL_API_KEY);
+    assert.equal(internalMissingRes.status, 404);
+    assert.equal(internalMissingRes.body.error.code, 'ORDER_NOT_FOUND');
+
+    // 8d. Serves identical JSON & PDF (+ X-Invoice-Number header) for paid US order without customer cookies
+    const internalJsonRes = await request(app)
+      .get(`/api/v1/internal/orders/${usOrderNumber}/invoice`)
+      .set('X-Internal-Api-Key', TEST_INTERNAL_API_KEY);
+    assert.equal(internalJsonRes.status, 200);
+    assert.equal(internalJsonRes.body.data.invoice.invoiceNumber, secondIssuedInvoiceNumber);
+    assert.equal(internalJsonRes.body.data.invoice.orderNumber, usOrderNumber);
+    assert.equal(internalJsonRes.body.data.invoice.currency, 'USD');
+
+    const internalPdfRes = await request(app)
+      .get(`/api/v1/internal/orders/${usOrderNumber}/invoice/pdf?disposition=inline`)
+      .set('X-Internal-Api-Key', TEST_INTERNAL_API_KEY)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    assert.equal(internalPdfRes.status, 200);
+    assert.match(internalPdfRes.headers['content-type'], /^application\/pdf/);
+    assert.match(internalPdfRes.headers['content-disposition'], /^inline;/);
+    assert.equal(internalPdfRes.headers['x-invoice-number'], secondIssuedInvoiceNumber);
+    assert.equal(internalPdfRes.body.subarray(0, 5).toString('ascii'), '%PDF-');
+
+    // 8e. Self-heals & issues sequential invoice_number when admin marks an order paid externally
+    await Order.update(
+      { status: 'confirmed', paymentStatus: 'paid', paidAt: new Date() },
+      { where: { id: pendingOrder.id } }
+    );
+    const selfHealRes = await request(app)
+      .get(`/api/v1/internal/orders/${pendingOrder.orderNumber}/invoice`)
+      .set('X-Internal-Api-Key', TEST_INTERNAL_API_KEY);
+    assert.equal(selfHealRes.status, 200);
+    const thirdInvoiceNumber = selfHealRes.body.data.invoice.invoiceNumber;
+    assert.match(thirdInvoiceNumber, /^JPK\/\d{2}-\d{2}\/\d{5,}$/);
+    assert.equal(
+      Number(thirdInvoiceNumber.split('/').pop()),
+      Number(secondIssuedInvoiceNumber.split('/').pop()) + 1
+    );
   });
 });

@@ -12,13 +12,54 @@ import addressRoutes from './routes/address.routes.js';
 import couponRoutes from './routes/coupon.routes.js';
 import checkoutRoutes from './routes/checkout.routes.js';
 import orderRoutes from './routes/order.routes.js';
+import internalRoutes from './routes/internal.routes.js';
 import * as checkoutController from './controllers/checkout.controller.js';
 import { notFoundHandler, errorHandler } from './middlewares/error.middleware.js';
 import { sendSuccess, sendError } from './utils/http.js';
 
+export function getCorsOrigin(raw = process.env) {
+  const rawOrigin = (raw.USER_FRONTEND_URL || '').trim();
+  if (!rawOrigin) {
+    throw new Error('USER_FRONTEND_URL must be explicitly configured in .env.');
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(rawOrigin);
+  } catch {
+    throw new Error('USER_FRONTEND_URL must be a valid http:// or https:// origin URL.');
+  }
+
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.pathname !== '/' ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(
+      'USER_FRONTEND_URL must be a valid http:// or https:// origin without path, query, or hash.'
+    );
+  }
+
+  return parsed.origin;
+}
+
+export function getTrustProxy(raw = process.env) {
+  const rawValue = String(raw.TRUST_PROXY ?? '').trim();
+  if (!rawValue) {
+    return raw.NODE_ENV === 'production' ? 1 : 0;
+  }
+
+  if (!/^\d+$/.test(rawValue)) {
+    throw new Error('TRUST_PROXY must be a non-negative integer.');
+  }
+
+  return Number(rawValue);
+}
+
 const app = express();
 
-const trustProxy = Number(process.env.TRUST_PROXY ?? (process.env.NODE_ENV === 'production' ? 1 : 0));
+const trustProxy = getTrustProxy();
 if (trustProxy > 0) {
   app.set('trust proxy', trustProxy);
 }
@@ -26,7 +67,7 @@ if (trustProxy > 0) {
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.USER_FRONTEND_URL || 'http://localhost:3000',
+    origin: getCorsOrigin(),
     credentials: true,
   })
 );
@@ -67,6 +108,7 @@ app.use('/api/v1/addresses', addressRoutes);
 app.use('/api/v1/coupons', couponRoutes);
 app.use('/api/v1/checkout', checkoutRoutes);
 app.use('/api/v1/orders', orderRoutes);
+app.use('/api/v1/internal', internalRoutes);
 app.post('/api/v1/webhooks/razorpay', checkoutController.handleRazorpayWebhook);
 
 app.use(notFoundHandler);

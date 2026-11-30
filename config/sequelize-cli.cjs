@@ -1,10 +1,11 @@
-require('dotenv').config({ quiet: true });
+const path = require('node:path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env'), quiet: true });
 
 const baseConfig = {
-  username: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT || 3306),
+  username: process.env.DB_USER,
+  password: process.env.DB_PASSWORD ?? '',
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT),
   dialect: 'mysql',
   timezone: '+00:00',
   migrationStorageTableName: 'sequelize_meta',
@@ -18,11 +19,11 @@ const baseConfig = {
 module.exports = {
   development: {
     ...baseConfig,
-    database: process.env.DB_NAME || 'japaika_ecommerce',
+    database: process.env.DB_NAME,
   },
   test: {
     ...baseConfig,
-    database: process.env.DB_NAME || 'japaika_ecommerce',
+    database: process.env.DB_NAME,
   },
   production: {
     ...baseConfig,

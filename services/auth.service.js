@@ -10,7 +10,6 @@ import {
 import emailService from './email.service.js';
 import { AppError } from '../utils/http.js';
 
-const DEV_OTP_HMAC_SECRET = 'dev_only_otp_hmac_secret_replace_in_production_32';
 export const OTP_EXPIRY_MINUTES = 10;
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
 export const OTP_MAX_ATTEMPTS = 5;
@@ -18,18 +17,10 @@ export const OTP_MAX_ATTEMPTS = 5;
 // --- OTP Helpers ---
 
 export function getOtpHmacSecret(raw = process.env) {
-  const isProd = raw.NODE_ENV === 'production';
-  const secret = raw.OTP_HMAC_SECRET || (isProd ? '' : DEV_OTP_HMAC_SECRET);
+  const secret = (raw.OTP_HMAC_SECRET || '').trim();
 
   if (secret.length < 32) {
-    throw new Error('OTP_HMAC_SECRET must be at least 32 characters.');
-  }
-
-  if (
-    isProd &&
-    (secret === DEV_OTP_HMAC_SECRET || secret === 'change_me_otp_hmac_secret_min_32_chars_long')
-  ) {
-    throw new Error('Production requires a custom OTP_HMAC_SECRET.');
+    throw new Error('OTP_HMAC_SECRET must be explicitly configured in .env with at least 32 characters.');
   }
 
   return secret;

@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -15,6 +15,23 @@ import { getOtpHmacSecret } from '../../services/auth.service.js';
 import { getEmailConfig } from '../../services/email.service.js';
 
 describe('token.service', () => {
+  let prevAccess;
+  let prevRefresh;
+
+  before(() => {
+    prevAccess = process.env.USER_JWT_ACCESS_SECRET;
+    prevRefresh = process.env.USER_JWT_REFRESH_SECRET;
+    process.env.USER_JWT_ACCESS_SECRET = 'unit_test_user_jwt_access_secret_at_least_32_chars';
+    process.env.USER_JWT_REFRESH_SECRET = 'unit_test_user_jwt_refresh_secret_at_least_32_chars';
+  });
+
+  after(() => {
+    if (prevAccess === undefined) delete process.env.USER_JWT_ACCESS_SECRET;
+    else process.env.USER_JWT_ACCESS_SECRET = prevAccess;
+    if (prevRefresh === undefined) delete process.env.USER_JWT_REFRESH_SECRET;
+    else process.env.USER_JWT_REFRESH_SECRET = prevRefresh;
+  });
+
   it('parses duration strings into milliseconds', () => {
     assert.equal(parseDurationToMs('15m', 0), 15 * 60 * 1000);
     assert.equal(parseDurationToMs('30d', 0), 30 * 24 * 60 * 60 * 1000);
@@ -77,8 +94,8 @@ describe('token.service', () => {
   });
 });
 
-describe('production environment safety checks', () => {
-  it('rejects identical access and refresh secrets and placeholder secrets in production', () => {
+describe('environment safety checks', () => {
+  it('requires explicit distinct JWT secrets and OTP_HMAC_SECRET without hardcoded fallbacks', () => {
     const sameSecret = 'a_shared_secret_value_that_is_over_32_chars_long';
     assert.throws(
       () => getJwtSecrets({ USER_JWT_ACCESS_SECRET: sameSecret, USER_JWT_REFRESH_SECRET: sameSecret }),
@@ -88,38 +105,54 @@ describe('production environment safety checks', () => {
     assert.throws(
       () =>
         getJwtSecrets({
-          NODE_ENV: 'production',
-          USER_JWT_ACCESS_SECRET: 'change_me_access_secret_min_32_chars_long',
-          USER_JWT_REFRESH_SECRET: 'change_me_refresh_secret_min_32_chars_long',
+          NODE_ENV: 'development',
+          USER_JWT_ACCESS_SECRET: '',
+          USER_JWT_REFRESH_SECRET: '',
         }),
-      /Production requires custom/
+      /must be explicitly configured/
     );
 
     assert.throws(
       () =>
         getOtpHmacSecret({
-          NODE_ENV: 'production',
-          OTP_HMAC_SECRET: 'change_me_otp_hmac_secret_min_32_chars_long',
+          NODE_ENV: 'development',
+          OTP_HMAC_SECRET: '',
         }),
-      /Production requires a custom OTP_HMAC_SECRET/
+      /must be explicitly configured/
     );
   });
 
-  it('auto-detects SMTP vs console transport, derives TLS on port 465, and requires SMTP_HOST in production', () => {
+  it('auto-detects SMTP vs console transport, derives TLS on port 465, and requires SMTP_HOST & EMAIL_FROM', () => {
     const devConfig = getEmailConfig({ NODE_ENV: 'development' });
     assert.equal(devConfig.transport, 'console');
+    assert.equal(devConfig.from, null);
 
-    const smtp587 = getEmailConfig({ NODE_ENV: 'production', SMTP_HOST: 'smtp.example.com', SMTP_PORT: '587' });
+    const smtp587 = getEmailConfig({
+      NODE_ENV: 'production',
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: '587',
+      EMAIL_FROM: 'Japaika <no-reply@japaika.com>',
+    });
     assert.equal(smtp587.transport, 'smtp');
     assert.equal(smtp587.smtp.secure, false);
 
-    const smtp465 = getEmailConfig({ NODE_ENV: 'production', SMTP_HOST: 'smtp.example.com', SMTP_PORT: '465' });
+    const smtp465 = getEmailConfig({
+      NODE_ENV: 'production',
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: '465',
+      EMAIL_FROM: 'Japaika <no-reply@japaika.com>',
+    });
     assert.equal(smtp465.transport, 'smtp');
     assert.equal(smtp465.smtp.secure, true);
 
     assert.throws(
       () => getEmailConfig({ NODE_ENV: 'production', SMTP_HOST: '' }),
       /SMTP_HOST is required in production/
+    );
+
+    assert.throws(
+      () => getEmailConfig({ NODE_ENV: 'development', SMTP_HOST: 'smtp.example.com', EMAIL_FROM: '' }),
+      /EMAIL_FROM must be configured/
     );
   });
 });

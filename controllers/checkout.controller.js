@@ -79,6 +79,20 @@ export async function cancelOrder(req, res) {
   });
 }
 
+async function sendInvoicePdfResponse(res, invoice, rawDisposition) {
+  const pdfBuffer = await invoiceService.renderInvoicePdfBuffer(invoice);
+  const filename = invoiceService.sanitizeInvoiceFilename(invoice.invoiceNumber);
+  const disposition = rawDisposition === 'inline' ? 'inline' : 'attachment';
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
+  if (invoice.invoiceNumber) {
+    res.setHeader('X-Invoice-Number', invoice.invoiceNumber);
+  }
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.status(200).send(pdfBuffer);
+}
+
 export async function getOrderInvoice(req, res) {
   const data = await invoiceService.getCustomerOrderInvoice(
     req.user.id,
@@ -95,12 +109,18 @@ export async function downloadOrderInvoicePdf(req, res) {
     req.user.id,
     req.validatedParams.orderNumber
   );
-  const pdfBuffer = await invoiceService.renderInvoicePdfBuffer(invoice);
-  const filename = invoiceService.sanitizeInvoiceFilename(invoice.invoiceNumber);
-  const disposition = req.validatedQuery?.disposition === 'inline' ? 'inline' : 'attachment';
+  return sendInvoicePdfResponse(res, invoice, req.validatedQuery?.disposition);
+}
 
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
-  res.setHeader('Cache-Control', 'private, no-store');
-  return res.status(200).send(pdfBuffer);
+export async function getInternalOrderInvoice(req, res) {
+  const data = await invoiceService.getInternalOrderInvoice(req.validatedParams.orderNumber);
+  return sendSuccess(res, {
+    message: 'Order invoice retrieved successfully.',
+    data,
+  });
+}
+
+export async function downloadInternalOrderInvoicePdf(req, res) {
+  const { invoice } = await invoiceService.getInternalOrderInvoice(req.validatedParams.orderNumber);
+  return sendInvoicePdfResponse(res, invoice, req.validatedQuery?.disposition);
 }

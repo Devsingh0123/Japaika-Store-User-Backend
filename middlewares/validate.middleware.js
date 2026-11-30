@@ -32,6 +32,19 @@ export const couponCodeField = z
   .nullable()
   .optional();
 
+export const orderNumberParamsSchema = z.object({
+  orderNumber: z
+    .string({ error: 'orderNumber is required.' })
+    .trim()
+    .min(5, 'Invalid order number.')
+    .max(32, 'Invalid order number.')
+    .regex(/^[A-Za-z0-9-]+$/, 'Invalid order number format.'),
+});
+
+export const invoicePdfQuerySchema = z.object({
+  disposition: z.enum(['attachment', 'inline']).default('attachment'),
+});
+
 function formatIssues(issues, fallbackField) {
   return issues.map((issue) => ({
     field: issue.path.join('.') || fallbackField,

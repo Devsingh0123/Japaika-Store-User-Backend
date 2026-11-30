@@ -5,18 +5,24 @@ let smtpTransporter = null;
 export function getEmailConfig(raw = process.env) {
   const isProd = raw.NODE_ENV === 'production';
   const host = (raw.SMTP_HOST || '').trim();
-  const port = Number(raw.SMTP_PORT || 587);
+  const portRaw = String(raw.SMTP_PORT ?? '587').trim();
+  const port = /^\d+$/.test(portRaw) ? Number(portRaw) : 587;
+  const from = (raw.EMAIL_FROM || '').trim();
   const transport = host ? 'smtp' : 'console';
 
   if (isProd && !host) {
     throw new Error('SMTP_HOST is required in production.');
   }
 
+  if (transport === 'smtp' && !from) {
+    throw new Error('EMAIL_FROM must be configured in .env when SMTP_HOST is set.');
+  }
+
   return {
     isProd,
     isTest: raw.NODE_ENV === 'test',
     transport,
-    from: raw.EMAIL_FROM || 'Japaika <no-reply@japaika.example>',
+    from: from || null,
     smtp: {
       host,
       port,

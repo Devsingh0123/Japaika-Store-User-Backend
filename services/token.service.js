@@ -9,34 +9,36 @@ export const JWT_AUDIENCE = 'japaika-user';
 export const ACCESS_TOKEN_TTL = '15m';
 export const REFRESH_TOKEN_TTL = '30d';
 
-const DEV_ACCESS_SECRET = 'dev_only_user_jwt_access_secret_replace_in_prod_32';
-const DEV_REFRESH_SECRET = 'dev_only_user_jwt_refresh_secret_replace_in_prod_32';
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
 export function getJwtSecrets(raw = process.env) {
-  const isProd = raw.NODE_ENV === 'production';
-  const accessSecret = raw.USER_JWT_ACCESS_SECRET || (isProd ? '' : DEV_ACCESS_SECRET);
-  const refreshSecret = raw.USER_JWT_REFRESH_SECRET || (isProd ? '' : DEV_REFRESH_SECRET);
+  const accessSecret = (raw.USER_JWT_ACCESS_SECRET || '').trim();
+  const refreshSecret = (raw.USER_JWT_REFRESH_SECRET || '').trim();
 
   if (accessSecret.length < 32 || refreshSecret.length < 32) {
-    throw new Error('USER_JWT_ACCESS_SECRET and USER_JWT_REFRESH_SECRET must be at least 32 characters.');
+    throw new Error(
+      'USER_JWT_ACCESS_SECRET and USER_JWT_REFRESH_SECRET must be explicitly configured in .env with at least 32 characters.'
+    );
   }
 
   if (accessSecret === refreshSecret) {
     throw new Error('USER_JWT_REFRESH_SECRET must differ from USER_JWT_ACCESS_SECRET.');
   }
 
-  if (
-    isProd &&
-    (accessSecret === DEV_ACCESS_SECRET ||
-      refreshSecret === DEV_REFRESH_SECRET ||
-      accessSecret === 'change_me_access_secret_min_32_chars_long' ||
-      refreshSecret === 'change_me_refresh_secret_min_32_chars_long')
-  ) {
-    throw new Error('Production requires custom USER_JWT_ACCESS_SECRET and USER_JWT_REFRESH_SECRET.');
+  return { accessSecret, refreshSecret };
+}
+
+export function getCookieDomain(raw = process.env) {
+  const domain = (raw.COOKIE_DOMAIN || '').trim();
+  if (!domain) {
+    return undefined;
   }
 
-  return { accessSecret, refreshSecret };
+  if (/\s|:\/\//.test(domain)) {
+    throw new Error('COOKIE_DOMAIN must be a hostname or domain without protocol or whitespace.');
+  }
+
+  return domain;
 }
 
 export function parseDurationToMs(duration, fallbackMs) {
@@ -129,7 +131,7 @@ export function verifyRefreshToken(token) {
 }
 
 function cookieBaseOptions() {
-  const domain = (process.env.COOKIE_DOMAIN || '').trim();
+  const domain = getCookieDomain();
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',

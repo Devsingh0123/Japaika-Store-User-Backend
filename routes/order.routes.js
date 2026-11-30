@@ -6,6 +6,8 @@ import {
   validateBody,
   validateQuery,
   validateParams,
+  orderNumberParamsSchema,
+  invoicePdfQuerySchema,
 } from '../middlewares/validate.middleware.js';
 import * as checkoutController from '../controllers/checkout.controller.js';
 
@@ -13,15 +15,6 @@ const listOrdersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(10),
   status: z.enum(ALL_ORDER_STATUSES).optional(),
-});
-
-const orderNumberParamsSchema = z.object({
-  orderNumber: z
-    .string({ error: 'orderNumber is required.' })
-    .trim()
-    .min(5, 'Invalid order number.')
-    .max(32, 'Invalid order number.')
-    .regex(/^[A-Za-z0-9-]+$/, 'Invalid order number format.'),
 });
 
 const cancelOrderBodySchema = z.object({
@@ -32,10 +25,6 @@ const cancelOrderBodySchema = z.object({
     .max(255, 'Cancellation reason cannot exceed 255 characters.')
     .nullable()
     .optional(),
-});
-
-const invoicePdfQuerySchema = z.object({
-  disposition: z.enum(['attachment', 'inline']).default('attachment'),
 });
 
 const router = Router();

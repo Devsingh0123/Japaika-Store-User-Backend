@@ -14,9 +14,9 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    ```
 
 2. **Configure environment variables**:
-   Create `.env` (using `.env.example` as a reference) with your local MySQL credentials (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`), 3 customer auth secrets (`USER_JWT_ACCESS_SECRET`, `USER_JWT_REFRESH_SECRET`, `OTP_HMAC_SECRET`), and Razorpay credentials (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, optional `RAZORPAY_WEBHOOK_SECRET`):
+   Create `.env` (using `.env.example` as a reference) with your local MySQL credentials (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`), server settings (`PORT`, `USER_FRONTEND_URL`), 3 customer auth secrets (`USER_JWT_ACCESS_SECRET`, `USER_JWT_REFRESH_SECRET`, `OTP_HMAC_SECRET`), `INTERNAL_API_KEY` (32+ random chars matching `admin-backend` for the Admin Invoice Proxy), and Razorpay credentials (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, optional `RAZORPAY_WEBHOOK_SECRET`):
    - Leave `SMTP_HOST` unset locally to log OTP codes directly to the server console.
-   - Set `SMTP_HOST` (plus `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`) for staging/production (`SMTP_HOST` is mandatory in `NODE_ENV=production`).
+   - Set `SMTP_HOST` and `EMAIL_FROM` (plus `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`) for staging/production (`SMTP_HOST` is mandatory in `NODE_ENV=production`).
    - Razorpay integration uses the official `razorpay` Node.js SDK (`INR` & `USD`, no fake payment fallback).
 
 3. **Create the MySQL database and run migrations**:
@@ -110,3 +110,5 @@ npm test
 | `GET` | `/api/v1/orders/:orderNumber/invoice/pdf` | Access Cookie | Download (`?disposition=attachment\|inline`) A4 PDF invoice (`application/pdf`) |
 | `POST` | `/api/v1/orders/:orderNumber/retry-payment` | Access Cookie | Resume Razorpay payment for a `pending_payment` order |
 | `POST` | `/api/v1/orders/:orderNumber/cancel` | Access Cookie | Pre-shipment self-cancellation (restores stock/coupon; preserves order & payment history) |
+| `GET` | `/api/v1/internal/orders/:orderNumber/invoice` | `X-Internal-Api-Key` | Internal invoice JSON endpoint consumed by `admin-backend` Invoice Proxy |
+| `GET` | `/api/v1/internal/orders/:orderNumber/invoice/pdf` | `X-Internal-Api-Key` | Internal A4 PDF invoice endpoint (`X-Invoice-Number` header) consumed by `admin-backend` |
