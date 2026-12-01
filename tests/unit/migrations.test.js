@@ -20,6 +20,7 @@ import {
   ShippingSetting,
   Order,
   OrderItem,
+  LegalPage,
 } from '../../models/index.js';
 
 const require = createRequire(import.meta.url);
@@ -48,6 +49,8 @@ const EXPECTED_MIGRATION_FILES = [
   '20261127001900-add-invoice-numbering.cjs',
   '20261130002000-update-admins-roles-and-add-permissions-json.cjs',
   '20261201002100-add-user-blocking-metadata.cjs',
+  '20261201002200-create-legal-pages.cjs',
+  '20261201002300-remove-show-in-footer-from-legal-pages.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -105,8 +108,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 21 migrations / 17 active tables)', () => {
-  it('loads all 21 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 23 migrations / 18 active tables)', () => {
+  it('loads all 23 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -115,7 +118,7 @@ describe('Shared Sequelize migrations compatibility (all 21 migrations / 17 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 17 active tables (including customer blocking metadata and 3-role admins) and rolls back cleanly', async () => {
+  it('migrates all 18 active tables (including legal_pages without show_in_footer, customer blocking metadata, and 3-role admins) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -144,9 +147,10 @@ describe('Shared Sequelize migrations compatibility (all 21 migrations / 17 acti
       'orders',
       'order_items',
       'invoice_sequences',
+      'legal_pages',
     ]);
 
-    // Verify InnoDB + utf8mb4 across all 17 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences)
+    // Verify InnoDB + utf8mb4 across all 18 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences)
     for (const [tableName, { columns, options }] of qi.activeTables.entries()) {
       assert.equal(options.engine, 'InnoDB', `${tableName} must use InnoDB`);
       assert.equal(options.charset, 'utf8mb4', `${tableName} must use utf8mb4`);
@@ -224,6 +228,53 @@ describe('Shared Sequelize migrations compatibility (all 21 migrations / 17 acti
       )
     );
 
+    // Verify legal_pages schema (show_in_footer removed), status ENUM, admin FKs, and indexes
+    const legalPages = qi.activeTables.get('legal_pages').columns;
+    assert.equal(legalPages.title.allowNull, false);
+    assert.equal(legalPages.slug.allowNull, false);
+    assert.equal(legalPages.content.type.key, 'TEXT');
+    assert.equal(legalPages.content.type._length, 'medium');
+    assert.deepEqual(legalPages.status.type.values, ['draft', 'published']);
+    assert.equal(legalPages.status.defaultValue, 'draft');
+    assert.equal(legalPages.show_in_footer, undefined);
+    assert.equal(legalPages.sort_order.defaultValue, 0);
+    assert.deepEqual(legalPages.created_by_admin_id.references, { model: 'admins', key: 'id' });
+    assert.equal(legalPages.created_by_admin_id.onUpdate, 'CASCADE');
+    assert.equal(legalPages.created_by_admin_id.onDelete, 'SET NULL');
+    assert.deepEqual(legalPages.updated_by_admin_id.references, { model: 'admins', key: 'id' });
+    assert.equal(legalPages.updated_by_admin_id.onUpdate, 'CASCADE');
+    assert.equal(legalPages.updated_by_admin_id.onDelete, 'SET NULL');
+    assert.ok(legalPages.deleted_at);
+    assert.ok(
+      qi.indexes.some(
+        (idx) =>
+          idx.tableName === 'legal_pages' &&
+          idx.options?.name === 'uq_legal_pages_slug' &&
+          idx.options?.unique === true
+      )
+    );
+    assert.equal(
+      qi.indexes.some(
+        (idx) =>
+          idx.tableName === 'legal_pages' &&
+          idx.options?.name === 'idx_legal_pages_status_footer_sort'
+      ),
+      false
+    );
+    for (const indexName of [
+      'idx_legal_pages_status_sort',
+      'idx_legal_pages_published_at',
+      'idx_legal_pages_created_by_admin_id',
+      'idx_legal_pages_updated_by_admin_id',
+    ]) {
+      assert.ok(
+        qi.indexes.some(
+          (idx) => idx.tableName === 'legal_pages' && idx.options?.name === indexName
+        ),
+        `Expected index ${indexName} on legal_pages`
+      );
+    }
+
     // Verify order_items FK to orders uses RESTRICT (orders & items are permanently preserved)
     const orderItems = qi.activeTables.get('order_items').columns;
     assert.deepEqual(orderItems.order_id.references, { model: 'orders', key: 'id' });
@@ -245,6 +296,7 @@ describe('Shared Sequelize migrations compatibility (all 21 migrations / 17 acti
       [ShippingSetting, 'shipping_settings'],
       [Order, 'orders'],
       [OrderItem, 'order_items'],
+      [LegalPage, 'legal_pages'],
     ];
     for (const [model, tableName] of modelTablePairs) {
       const migratedCols = new Set(Object.keys(qi.activeTables.get(tableName).columns));

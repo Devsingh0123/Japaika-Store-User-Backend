@@ -45,6 +45,19 @@ export const invoicePdfQuerySchema = z.object({
   disposition: z.enum(['attachment', 'inline']).default('attachment'),
 });
 
+export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+
+export function createSlugParamsSchema(label = 'Resource', maxLength = 150) {
+  return z.object({
+    slug: z
+      .string({ error: `${label} slug is required.` })
+      .trim()
+      .min(1, `${label} slug is required.`)
+      .max(maxLength, `${label} slug is too long.`)
+      .regex(SLUG_REGEX, `Invalid ${label.toLowerCase()} slug format.`),
+  });
+}
+
 function formatIssues(issues, fallbackField) {
   return issues.map((issue) => ({
     field: issue.path.join('.') || fallbackField,

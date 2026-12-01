@@ -45,6 +45,8 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    - `20261127001900-add-invoice-numbering.cjs` (`invoice_sequences` + `orders.invoice_number` / `invoice_issued_at` — independent FY sequential invoice numbering)
    - `20261130002000-update-admins-roles-and-add-permissions-json.cjs` (`admins.role` 3-role ENUM update + `admins.permissions` JSON column initialized to `[]`, preserving existing admin accounts with zero default grants for non-Super Admins)
    - `20261201002100-add-user-blocking-metadata.cjs` (`users.blocked_reason`, `users.blocked_at`, `users.blocked_by_admin_id` FK -> `admins(id)` `ON UPDATE CASCADE ON DELETE SET NULL`, `idx_users_blocked_by_admin_id`)
+   - `20261201002200-create-legal-pages.cjs` (`legal_pages` — admin-authored rich-text policy/legal pages with `draft`/`published` workflow, SEO metadata, admin attribution FKs, and soft delete)
+   - `20261201002300-remove-show-in-footer-from-legal-pages.cjs` (`legal_pages` — drops `show_in_footer` and replaces footer composite index with generic `idx_legal_pages_status_sort`)
 
    To import verified postal code datasets (`.json`, `.csv`, or `.tsv`) into `postal_codes`:
    ```bash
@@ -112,5 +114,7 @@ npm test
 | `GET` | `/api/v1/orders/:orderNumber/invoice/pdf` | Access Cookie | Download (`?disposition=attachment\|inline`) A4 PDF invoice (`application/pdf`) |
 | `POST` | `/api/v1/orders/:orderNumber/retry-payment` | Access Cookie | Resume Razorpay payment for a `pending_payment` order |
 | `POST` | `/api/v1/orders/:orderNumber/cancel` | Access Cookie | Pre-shipment self-cancellation (restores stock/coupon; preserves order & payment history) |
+| `GET` | `/api/v1/legal-pages` | Public | List published, non-deleted legal/policy page summaries (`?limit=1..50`) |
+| `GET` | `/api/v1/legal-pages/:slug` | Public | Get a published, non-deleted legal/policy page by slug (sanitized HTML content + SEO) |
 | `GET` | `/api/v1/internal/orders/:orderNumber/invoice` | `X-Internal-Api-Key` | Internal invoice JSON endpoint consumed by `admin-backend` Invoice Proxy |
 | `GET` | `/api/v1/internal/orders/:orderNumber/invoice/pdf` | `X-Internal-Api-Key` | Internal A4 PDF invoice endpoint (`X-Invoice-Number` header) consumed by `admin-backend` |

@@ -32,6 +32,10 @@ import defineOrderModel, {
   ALL_CANCELLED_BY_ACTORS,
 } from './order.model.js';
 import defineOrderItemModel from './orderItem.model.js';
+import defineLegalPageModel, {
+  LEGAL_PAGE_STATUSES,
+  ALL_LEGAL_PAGE_STATUSES,
+} from './legalPage.model.js';
 
 const User = defineUserModel(sequelize);
 const UserOtp = defineUserOtpModel(sequelize);
@@ -47,6 +51,7 @@ const Coupon = defineCouponModel(sequelize);
 const ShippingSetting = defineShippingSettingModel(sequelize);
 const Order = defineOrderModel(sequelize);
 const OrderItem = defineOrderItemModel(sequelize);
+const LegalPage = defineLegalPageModel(sequelize);
 
 User.hasMany(UserRefreshToken, {
   foreignKey: 'user_id',
@@ -174,6 +179,9 @@ export {
   ShippingSetting,
   Order,
   OrderItem,
+  LegalPage,
+  LEGAL_PAGE_STATUSES,
+  ALL_LEGAL_PAGE_STATUSES,
   USER_STATUSES,
   ALL_USER_STATUSES,
   PRODUCT_TYPES,
@@ -213,6 +221,9 @@ export default {
   ShippingSetting,
   Order,
   OrderItem,
+  LegalPage,
+  LEGAL_PAGE_STATUSES,
+  ALL_LEGAL_PAGE_STATUSES,
   USER_STATUSES,
   ALL_USER_STATUSES,
   PRODUCT_TYPES,
