@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { sequelize, User, UserOtp, UserRefreshToken } from '../models/index.js';
+import { sequelize, User, UserOtp, UserRefreshToken, USER_STATUSES } from '../models/index.js';
 import {
   getRefreshMaxAgeMs,
   hashToken,
@@ -13,6 +13,9 @@ import { AppError } from '../utils/http.js';
 export const OTP_EXPIRY_MINUTES = 10;
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
 export const OTP_MAX_ATTEMPTS = 5;
+export const OTP_PURPOSE_LOGIN = 'login';
+
+const SUSPENDED_ACCOUNT_MESSAGE = 'Your account has been suspended. Please contact support.';
 
 // --- OTP Helpers ---
 
@@ -52,6 +55,20 @@ export function verifyOtpHash(email, otp, expectedHash, secret = getOtpHmacSecre
 
 // --- Internal Helpers ---
 
+export function isCustomerAccountActive(user) {
+  return Boolean(user && !(user.deleted_at ?? user.deletedAt) && user.status === USER_STATUSES.ACTIVE);
+}
+
+export function createSuspendedAccountError() {
+  return new AppError(403, 'ACCOUNT_SUSPENDED', SUSPENDED_ACCOUNT_MESSAGE);
+}
+
+export function assertCustomerAccountActive(user) {
+  if (!isCustomerAccountActive(user)) {
+    throw createSuspendedAccountError();
+  }
+}
+
 export function sanitizeUser(user) {
   return {
     id: user.id,
@@ -72,8 +89,35 @@ function revokeTokenFamily(familyId, transaction) {
   );
 }
 
+function consumePendingLoginOtps(email, now = new Date(), transaction) {
+  return UserOtp.update(
+    { consumedAt: now },
+    { where: { email, purpose: OTP_PURPOSE_LOGIN, consumedAt: null }, transaction }
+  );
+}
+
 const cleanIp = (ip) => (ip ? String(ip).slice(0, 45) : null);
 const cleanUa = (ua) => (ua ? String(ua).slice(0, 255) : null);
+
+async function issueRefreshTokenRecord(
+  { userId, tokenId, familyId, expiresAt, ipAddress, userAgent },
+  transaction
+) {
+  const signedRefresh = signRefreshToken({ userId, tokenId, familyId });
+  await UserRefreshToken.create(
+    {
+      id: tokenId,
+      userId,
+      tokenHash: hashToken(signedRefresh),
+      familyId,
+      expiresAt,
+      ipAddress: cleanIp(ipAddress),
+      userAgent: cleanUa(userAgent),
+    },
+    { transaction }
+  );
+  return signedRefresh;
+}
 
 // --- Core Auth Flows ---
 
@@ -82,8 +126,19 @@ export async function requestOtp({ email, ipAddress = null, userAgent = null }) 
   const now = new Date();
   const cooldownMs = OTP_RESEND_COOLDOWN_SECONDS * 1000;
 
+  const existingUser = await User.findOne({
+    where: { email: normalizedEmail },
+    attributes: ['id', 'status', 'deleted_at'],
+    paranoid: false,
+  });
+
+  if (existingUser && !isCustomerAccountActive(existingUser)) {
+    await consumePendingLoginOtps(normalizedEmail, now);
+    throw createSuspendedAccountError();
+  }
+
   const latestOtp = await UserOtp.findOne({
-    where: { email: normalizedEmail, purpose: 'login' },
+    where: { email: normalizedEmail, purpose: OTP_PURPOSE_LOGIN },
     order: [['created_at', 'DESC']],
   });
 
@@ -105,17 +160,14 @@ export async function requestOtp({ email, ipAddress = null, userAgent = null }) 
   const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60 * 1000);
 
   await sequelize.transaction(async (transaction) => {
-    await UserOtp.update(
-      { consumedAt: now },
-      { where: { email: normalizedEmail, purpose: 'login', consumedAt: null }, transaction }
-    );
+    await consumePendingLoginOtps(normalizedEmail, now, transaction);
 
     await UserOtp.create(
       {
         id: otpId,
         email: normalizedEmail,
         otpHash: hashOtp(normalizedEmail, otp),
-        purpose: 'login',
+        purpose: OTP_PURPOSE_LOGIN,
         attempts: 0,
         maxAttempts: OTP_MAX_ATTEMPTS,
         expiresAt,
@@ -153,7 +205,7 @@ export async function verifyOtp({ email, otp, ipAddress = null, userAgent = null
   const now = new Date();
 
   const otpRecord = await UserOtp.findOne({
-    where: { email: normalizedEmail, purpose: 'login', consumedAt: null },
+    where: { email: normalizedEmail, purpose: OTP_PURPOSE_LOGIN, consumedAt: null },
     order: [['created_at', 'DESC']],
   });
 
@@ -189,13 +241,16 @@ export async function verifyOtp({ email, otp, ipAddress = null, userAgent = null
       throw new AppError(401, 'OTP_EXPIRED', 'Verification code has already been used. Please request a new code.');
     }
 
-    let existingUser = await User.findOne({ where: { email: normalizedEmail }, transaction });
+    let existingUser = await User.findOne({
+      where: { email: normalizedEmail },
+      paranoid: false,
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    });
     let created = false;
 
     if (existingUser) {
-      if (existingUser.status !== 'active') {
-        throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended. Please contact support.');
-      }
+      assertCustomerAccountActive(existingUser);
       await existingUser.update({ isEmailVerified: true, lastLoginAt: now }, { transaction });
     } else {
       created = true;
@@ -204,28 +259,23 @@ export async function verifyOtp({ email, otp, ipAddress = null, userAgent = null
           id: crypto.randomUUID(),
           email: normalizedEmail,
           isEmailVerified: true,
-          status: 'active',
+          status: USER_STATUSES.ACTIVE,
           lastLoginAt: now,
         },
         { transaction }
       );
     }
 
-    const tokenId = crypto.randomUUID();
-    const familyId = crypto.randomUUID();
-    const signedRefresh = signRefreshToken({ userId: existingUser.id, tokenId, familyId });
-
-    await UserRefreshToken.create(
+    const signedRefresh = await issueRefreshTokenRecord(
       {
-        id: tokenId,
         userId: existingUser.id,
-        tokenHash: hashToken(signedRefresh),
-        familyId,
+        tokenId: crypto.randomUUID(),
+        familyId: crypto.randomUUID(),
         expiresAt: new Date(now.getTime() + getRefreshMaxAgeMs()),
-        ipAddress: cleanIp(ipAddress),
-        userAgent: cleanUa(userAgent),
+        ipAddress,
+        userAgent,
       },
-      { transaction }
+      transaction
     );
 
     return { user: existingUser, isNewUser: created, refreshToken: signedRefresh };
@@ -267,30 +317,23 @@ export async function refreshSession({ refreshToken, ipAddress = null, userAgent
     throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Customer account not found.');
   }
 
-  if (user.status !== 'active') {
+  if (!isCustomerAccountActive(user)) {
     await revokeTokenFamily(tokenRecord.familyId);
-    throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended. Please contact support.');
+    throw createSuspendedAccountError();
   }
 
   const newRefreshToken = await sequelize.transaction(async (transaction) => {
     const newTokenId = crypto.randomUUID();
-    const signedRefresh = signRefreshToken({
-      userId: user.id,
-      tokenId: newTokenId,
-      familyId: tokenRecord.familyId,
-    });
-
-    await UserRefreshToken.create(
+    const signedRefresh = await issueRefreshTokenRecord(
       {
-        id: newTokenId,
         userId: user.id,
-        tokenHash: hashToken(signedRefresh),
+        tokenId: newTokenId,
         familyId: tokenRecord.familyId,
         expiresAt: new Date(now.getTime() + getRefreshMaxAgeMs()),
-        ipAddress: cleanIp(ipAddress),
-        userAgent: cleanUa(userAgent),
+        ipAddress,
+        userAgent,
       },
-      { transaction }
+      transaction
     );
 
     const [revokedCount] = await UserRefreshToken.update(
@@ -328,13 +371,16 @@ export async function logoutAll({ userId }) {
   );
 }
 
-export async function getCurrentUser({ userId }) {
-  const user = await User.findByPk(userId);
+export async function getActiveUserOrThrow(userId, transaction) {
+  const user = await User.findByPk(userId, { transaction });
   if (!user) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
   }
-  if (user.status !== 'active') {
-    throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended. Please contact support.');
-  }
+  assertCustomerAccountActive(user);
+  return user;
+}
+
+export async function getCurrentUser({ userId }) {
+  const user = await getActiveUserOrThrow(userId);
   return sanitizeUser(user);
 }

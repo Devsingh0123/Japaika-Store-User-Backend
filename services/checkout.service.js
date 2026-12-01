@@ -32,6 +32,7 @@ import {
   calculateMarketShipping,
   getMarketCouponThresholds,
 } from './coupon.service.js';
+import { getActiveUserOrThrow } from './auth.service.js';
 import { toOrderAddressSnapshot } from './profile.service.js';
 import { assignInvoiceNumberForOrder } from './invoice.service.js';
 import razorpayService from './razorpay.service.js';
@@ -191,17 +192,7 @@ export async function createCheckoutOrder(
 ) {
   const market = resolveMarket(country);
 
-  const user = await User.findByPk(userId);
-  if (!user) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
-  }
-  if (user.status !== 'active') {
-    throw new AppError(
-      403,
-      'ACCOUNT_SUSPENDED',
-      'Your account has been suspended. Please contact support.'
-    );
-  }
+  const user = await getActiveUserOrThrow(userId);
 
   const address = await UserAddress.findOne({
     where: { id: addressId, userId },

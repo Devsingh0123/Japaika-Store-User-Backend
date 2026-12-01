@@ -47,6 +47,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261127001800-create-order-items.cjs',
   '20261127001900-add-invoice-numbering.cjs',
   '20261130002000-update-admins-roles-and-add-permissions-json.cjs',
+  '20261201002100-add-user-blocking-metadata.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -104,8 +105,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 20 migrations / 17 active tables)', () => {
-  it('loads all 20 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 21 migrations / 17 active tables)', () => {
+  it('loads all 21 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -114,7 +115,7 @@ describe('Shared Sequelize migrations compatibility (all 20 migrations / 17 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 17 active tables (including 3-role admins and permissions JSON column) and rolls back cleanly', async () => {
+  it('migrates all 17 active tables (including customer blocking metadata and 3-role admins) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -202,6 +203,25 @@ describe('Shared Sequelize migrations compatibility (all 20 migrations / 17 acti
     assert.ok(
       qi.queries.some((sql) => sql.includes("UPDATE admins SET permissions = '[]'")),
       'Migration must initialize existing admins.permissions to []'
+    );
+
+    // Verify users blocking metadata columns, FK, and index
+    const users = qi.activeTables.get('users').columns;
+    assert.ok(users.blocked_reason);
+    assert.equal(users.blocked_reason.allowNull, true);
+    assert.ok(users.blocked_at);
+    assert.equal(users.blocked_at.allowNull, true);
+    assert.ok(users.blocked_by_admin_id);
+    assert.equal(users.blocked_by_admin_id.allowNull, true);
+    assert.deepEqual(users.blocked_by_admin_id.references, { model: 'admins', key: 'id' });
+    assert.equal(users.blocked_by_admin_id.onUpdate, 'CASCADE');
+    assert.equal(users.blocked_by_admin_id.onDelete, 'SET NULL');
+    assert.ok(
+      qi.indexes.some(
+        (idx) =>
+          idx.tableName === 'users' &&
+          idx.options?.name === 'idx_users_blocked_by_admin_id'
+      )
     );
 
     // Verify order_items FK to orders uses RESTRICT (orders & items are permanently preserved)

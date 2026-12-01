@@ -1,5 +1,5 @@
 import sequelize from '../config/database.js';
-import defineUserModel from './user.model.js';
+import defineUserModel, { USER_STATUSES, ALL_USER_STATUSES } from './user.model.js';
 import defineUserOtpModel from './userOtp.model.js';
 import defineUserRefreshTokenModel from './userRefreshToken.model.js';
 import defineCategoryModel from './category.model.js';
@@ -174,6 +174,8 @@ export {
   ShippingSetting,
   Order,
   OrderItem,
+  USER_STATUSES,
+  ALL_USER_STATUSES,
   PRODUCT_TYPES,
   PRODUCT_STATUSES,
   PRODUCT_MEDIA_TYPES,
@@ -211,6 +213,8 @@ export default {
   ShippingSetting,
   Order,
   OrderItem,
+  USER_STATUSES,
+  ALL_USER_STATUSES,
   PRODUCT_TYPES,
   PRODUCT_STATUSES,
   PRODUCT_MEDIA_TYPES,

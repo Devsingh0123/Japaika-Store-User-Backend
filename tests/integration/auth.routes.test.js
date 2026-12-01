@@ -248,8 +248,13 @@ describe('Customer Auth API integration tests (/api/v1)', () => {
       assert.equal(expiredRes.body.error.code, 'OTP_EXPIRED');
 
       const suspendedEmail = makeTestEmail('suspended');
-      await User.create({ email: suspendedEmail, isEmailVerified: true, status: 'suspended' });
+      const suspendedUser = await User.create({
+        email: suspendedEmail,
+        isEmailVerified: true,
+        status: 'active',
+      });
       await request(app).post('/api/v1/auth/request-otp').send({ email: suspendedEmail });
+      await suspendedUser.update({ status: 'suspended' });
 
       const suspendedRes = await request(app)
         .post('/api/v1/auth/verify-otp')
@@ -353,19 +358,142 @@ describe('Customer Auth API integration tests (/api/v1)', () => {
         .send({ email, otp: sentEmails[0].otp });
       const cookies = extractCookies(login.headers['set-cookie']);
 
-      await User.update({ status: 'suspended' }, { where: { email } });
+      assert.equal(Object.hasOwn(login.body.data.user, 'blockedReason'), false);
+      assert.equal(Object.hasOwn(login.body.data.user, 'blockedAt'), false);
+      assert.equal(Object.hasOwn(login.body.data.user, 'blockedByAdminId'), false);
+
+      await User.update(
+        {
+          status: 'suspended',
+          blockedReason: 'Repeated abusive chargebacks',
+          blockedAt: new Date(),
+        },
+        { where: { email } }
+      );
 
       const meRes = await request(app)
         .get('/api/v1/auth/me')
         .set('Cookie', `japaika_user_access=${cookies.japaika_user_access.value}`);
       assert.equal(meRes.status, 403);
       assert.equal(meRes.body.error.code, 'ACCOUNT_SUSPENDED');
+      assert.equal(meRes.body.error.message.includes('chargebacks'), false);
 
       const refreshRes = await request(app)
         .post('/api/v1/auth/refresh')
         .set('Cookie', `japaika_user_refresh=${cookies.japaika_user_refresh.value}`);
       assert.equal(refreshRes.status, 403);
       assert.equal(refreshRes.body.error.code, 'ACCOUNT_SUSPENDED');
+      assert.equal(refreshRes.body.error.message.includes('chargebacks'), false);
+    });
+
+    it('rejects OTP requests for suspended accounts immediately, consumes pending OTPs, and restores login cleanly after unblock', async () => {
+      const email = makeTestEmail('block-otp');
+
+      // Initial login creates active customer
+      await request(app).post('/api/v1/auth/request-otp').send({ email });
+      const login = await request(app)
+        .post('/api/v1/auth/verify-otp')
+        .send({ email, otp: sentEmails[0].otp });
+      assert.equal(login.status, 200);
+      const userId = login.body.data.user.id;
+      const cookies = extractCookies(login.headers['set-cookie']);
+
+      // Issue a fresh pending OTP while active, then suspend user directly (within cooldown window too)
+      await expireCooldown(email);
+      await request(app).post('/api/v1/auth/request-otp').send({ email });
+      const pendingOtp = sentEmails[1].otp;
+
+      await User.update(
+        {
+          status: 'suspended',
+          blockedReason: 'Policy violation',
+          blockedAt: new Date(),
+        },
+        { where: { id: userId } }
+      );
+
+      // Verify-otp with prior pending OTP rejects and does not issue tokens
+      const blockedVerify = await request(app)
+        .post('/api/v1/auth/verify-otp')
+        .send({ email, otp: pendingOtp });
+      assert.equal(blockedVerify.status, 403);
+      assert.equal(blockedVerify.body.error.code, 'ACCOUNT_SUSPENDED');
+      assert.equal(blockedVerify.headers['set-cookie'], undefined);
+
+      // Request-otp rejects with 403 ACCOUNT_SUSPENDED, sends zero new email, and consumes pending OTPs
+      const emailCountBefore = sentEmails.length;
+      const blockedOtpReq = await request(app)
+        .post('/api/v1/auth/request-otp')
+        .send({ email });
+      assert.equal(blockedOtpReq.status, 403);
+      assert.equal(blockedOtpReq.body.error.code, 'ACCOUNT_SUSPENDED');
+      assert.equal(sentEmails.length, emailCountBefore);
+
+      const unconsumedRemaining = await UserOtp.count({
+        where: { email, purpose: 'login', consumedAt: null },
+      });
+      assert.equal(unconsumedRemaining, 0);
+
+      // Unblocking restores login flow while leaving previously revoked refresh tokens revoked
+      await expireCooldown(email);
+      await UserRefreshToken.update(
+        { revokedAt: new Date() },
+        { where: { userId, revokedAt: null } }
+      );
+      await User.update(
+        {
+          status: 'active',
+          blockedReason: null,
+          blockedAt: null,
+          blockedByAdminId: null,
+        },
+        { where: { id: userId } }
+      );
+
+      const oldRefreshAfterUnblock = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', `japaika_user_refresh=${cookies.japaika_user_refresh.value}`);
+      assert.equal(oldRefreshAfterUnblock.status, 401);
+
+      const afterUnblockOtpReq = await request(app)
+        .post('/api/v1/auth/request-otp')
+        .send({ email });
+      assert.equal(afterUnblockOtpReq.status, 200);
+
+      const afterUnblockVerify = await request(app)
+        .post('/api/v1/auth/verify-otp')
+        .send({ email, otp: sentEmails[2].otp });
+      assert.equal(afterUnblockVerify.status, 200);
+      assert.equal(afterUnblockVerify.body.data.isNewUser, false);
+      assert.equal(afterUnblockVerify.body.data.user.id, userId);
+      assert.equal(afterUnblockVerify.body.data.user.status, 'active');
+    });
+
+    it('rejects soft-deleted customer accounts cleanly on /request-otp and /verify-otp without 500 errors', async () => {
+      const email = makeTestEmail('soft-deleted');
+      await request(app).post('/api/v1/auth/request-otp').send({ email });
+      await request(app)
+        .post('/api/v1/auth/verify-otp')
+        .send({ email, otp: sentEmails[0].otp });
+
+      await expireCooldown(email);
+      await request(app).post('/api/v1/auth/request-otp').send({ email });
+      const pendingOtp = sentEmails[1].otp;
+
+      await User.destroy({ where: { email } });
+
+      const verifyRes = await request(app)
+        .post('/api/v1/auth/verify-otp')
+        .send({ email, otp: pendingOtp });
+      assert.equal(verifyRes.status, 403);
+      assert.equal(verifyRes.body.error.code, 'ACCOUNT_SUSPENDED');
+
+      const reqRes = await request(app)
+        .post('/api/v1/auth/request-otp')
+        .send({ email });
+      assert.equal(reqRes.status, 403);
+      assert.equal(reqRes.body.error.code, 'ACCOUNT_SUSPENDED');
+      assert.equal(sentEmails.length, 2);
     });
   });
 

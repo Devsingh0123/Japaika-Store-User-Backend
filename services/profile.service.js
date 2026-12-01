@@ -1,12 +1,11 @@
 import {
   sequelize,
-  User,
   UserAddress,
   PostalCode,
   DEFAULT_COUNTRY,
   ADDRESS_COUNTRY_RULES,
 } from '../models/index.js';
-import { sanitizeUser } from './auth.service.js';
+import { getActiveUserOrThrow, sanitizeUser } from './auth.service.js';
 import { AppError } from '../utils/http.js';
 
 export const MAX_ADDRESSES_PER_USER = 20;
@@ -89,21 +88,6 @@ export function toOrderAddressSnapshot(address) {
     postalCode: address.postalCode,
     country: address.country,
   };
-}
-
-async function getActiveUserOrThrow(userId, transaction) {
-  const user = await User.findByPk(userId, { transaction });
-  if (!user) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
-  }
-  if (user.status !== 'active') {
-    throw new AppError(
-      403,
-      'ACCOUNT_SUSPENDED',
-      'Your account has been suspended. Please contact support.'
-    );
-  }
-  return user;
 }
 
 async function resolveAddressLocation({ country, postalCode, city, district, state }) {
