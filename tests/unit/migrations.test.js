@@ -51,6 +51,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261201002100-add-user-blocking-metadata.cjs',
   '20261201002200-create-legal-pages.cjs',
   '20261201002300-remove-show-in-footer-from-legal-pages.cjs',
+  '20261201002400-create-faqs.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -108,8 +109,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 23 migrations / 18 active tables)', () => {
-  it('loads all 23 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 24 migrations / 19 active tables)', () => {
+  it('loads all 24 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -118,7 +119,7 @@ describe('Shared Sequelize migrations compatibility (all 23 migrations / 18 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 18 active tables (including legal_pages without show_in_footer, customer blocking metadata, and 3-role admins) and rolls back cleanly', async () => {
+  it('migrates all 19 active tables (including single-table faqs, legal_pages without show_in_footer, customer blocking metadata, and 3-role admins) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -148,9 +149,10 @@ describe('Shared Sequelize migrations compatibility (all 23 migrations / 18 acti
       'order_items',
       'invoice_sequences',
       'legal_pages',
+      'faqs',
     ]);
 
-    // Verify InnoDB + utf8mb4 across all 18 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences)
+    // Verify InnoDB + utf8mb4 across all 19 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences)
     for (const [tableName, { columns, options }] of qi.activeTables.entries()) {
       assert.equal(options.engine, 'InnoDB', `${tableName} must use InnoDB`);
       assert.equal(options.charset, 'utf8mb4', `${tableName} must use utf8mb4`);
@@ -272,6 +274,40 @@ describe('Shared Sequelize migrations compatibility (all 23 migrations / 18 acti
           (idx) => idx.tableName === 'legal_pages' && idx.options?.name === indexName
         ),
         `Expected index ${indexName} on legal_pages`
+      );
+    }
+
+    // Verify single-table faqs schema, status ENUM, admin FKs, and indexes (no faq_categories table)
+    assert.equal(qi.activeTables.has('faq_categories'), false);
+    const faqs = qi.activeTables.get('faqs').columns;
+    assert.equal(faqs.category.allowNull, true);
+    assert.equal(faqs.category.defaultValue, null);
+    assert.equal(faqs.question.allowNull, false);
+    assert.equal(faqs.answer.allowNull, false);
+    assert.equal(faqs.answer.type.key, 'TEXT');
+    assert.deepEqual(faqs.status.type.values, ['draft', 'published']);
+    assert.equal(faqs.status.defaultValue, 'draft');
+    assert.equal(faqs.sort_order.defaultValue, 0);
+    assert.equal(faqs.published_at.allowNull, true);
+    assert.deepEqual(faqs.created_by_admin_id.references, { model: 'admins', key: 'id' });
+    assert.equal(faqs.created_by_admin_id.onUpdate, 'CASCADE');
+    assert.equal(faqs.created_by_admin_id.onDelete, 'SET NULL');
+    assert.deepEqual(faqs.updated_by_admin_id.references, { model: 'admins', key: 'id' });
+    assert.equal(faqs.updated_by_admin_id.onUpdate, 'CASCADE');
+    assert.equal(faqs.updated_by_admin_id.onDelete, 'SET NULL');
+    assert.ok(faqs.deleted_at);
+    for (const indexName of [
+      'idx_faqs_status_sort',
+      'idx_faqs_status_category_sort',
+      'idx_faqs_published_at',
+      'idx_faqs_created_by_admin_id',
+      'idx_faqs_updated_by_admin_id',
+    ]) {
+      assert.ok(
+        qi.indexes.some(
+          (idx) => idx.tableName === 'faqs' && idx.options?.name === indexName
+        ),
+        `Expected index ${indexName} on faqs`
       );
     }
 

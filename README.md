@@ -47,6 +47,7 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    - `20261201002100-add-user-blocking-metadata.cjs` (`users.blocked_reason`, `users.blocked_at`, `users.blocked_by_admin_id` FK -> `admins(id)` `ON UPDATE CASCADE ON DELETE SET NULL`, `idx_users_blocked_by_admin_id`)
    - `20261201002200-create-legal-pages.cjs` (`legal_pages` — admin-authored rich-text policy/legal pages with `draft`/`published` workflow, SEO metadata, admin attribution FKs, and soft delete)
    - `20261201002300-remove-show-in-footer-from-legal-pages.cjs` (`legal_pages` — drops `show_in_footer` and replaces footer composite index with generic `idx_legal_pages_status_sort`)
+   - `20261201002400-create-faqs.cjs` (`faqs` — single-table dynamic FAQs with optional free-form `category`, `draft`/`published` workflow, `sort_order`, admin attribution FKs, and soft delete)
 
    To import verified postal code datasets (`.json`, `.csv`, or `.tsv`) into `postal_codes`:
    ```bash
