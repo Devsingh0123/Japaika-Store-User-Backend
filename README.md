@@ -43,6 +43,7 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    - `20261127001700-create-orders.cjs` (`orders` — immutable order snapshots, Razorpay payment/refund references & tracking)
    - `20261127001800-create-order-items.cjs` (`order_items` — immutable line-item snapshots)
    - `20261127001900-add-invoice-numbering.cjs` (`invoice_sequences` + `orders.invoice_number` / `invoice_issued_at` — independent FY sequential invoice numbering)
+   - `20261130002000-update-admins-roles-and-add-permissions-json.cjs` (`admins.role` 3-role ENUM update + `admins.permissions` JSON column initialized to `[]`, preserving existing admin accounts with zero default grants for non-Super Admins)
 
    To import verified postal code datasets (`.json`, `.csv`, or `.tsv`) into `postal_codes`:
    ```bash

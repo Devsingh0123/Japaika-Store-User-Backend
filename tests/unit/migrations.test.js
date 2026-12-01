@@ -46,6 +46,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261127001700-create-orders.cjs',
   '20261127001800-create-order-items.cjs',
   '20261127001900-add-invoice-numbering.cjs',
+  '20261130002000-update-admins-roles-and-add-permissions-json.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -103,8 +104,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 19 migrations / 17 active tables)', () => {
-  it('loads all 19 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 20 migrations / 17 active tables)', () => {
+  it('loads all 20 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -113,7 +114,7 @@ describe('Shared Sequelize migrations compatibility (all 19 migrations / 17 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 17 active tables (including invoice_sequences and orders invoice columns) and rolls back cleanly', async () => {
+  it('migrates all 17 active tables (including 3-role admins and permissions JSON column) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -191,6 +192,17 @@ describe('Shared Sequelize migrations compatibility (all 19 migrations / 17 acti
     assert.deepEqual(orders.user_id.references, { model: 'users', key: 'id' });
     assert.equal(orders.user_id.onDelete, 'RESTRICT');
     assert.deepEqual(orders.cancelled_by.type.values, ['customer', 'admin']);
+
+    // Verify admins 3-role ENUM & permissions JSON column (stored directly on admins)
+    const admins = qi.activeTables.get('admins').columns;
+    assert.deepEqual(admins.role.type.values, ['super_admin', 'admin', 'employee']);
+    assert.equal(admins.role.defaultValue, 'employee');
+    assert.equal(admins.permissions.type.key, 'JSON');
+    assert.equal(admins.permissions.allowNull, false);
+    assert.ok(
+      qi.queries.some((sql) => sql.includes("UPDATE admins SET permissions = '[]'")),
+      'Migration must initialize existing admins.permissions to []'
+    );
 
     // Verify order_items FK to orders uses RESTRICT (orders & items are permanently preserved)
     const orderItems = qi.activeTables.get('order_items').columns;
