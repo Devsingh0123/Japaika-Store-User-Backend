@@ -55,7 +55,7 @@ function formatMoney(value) {
   return Number(value || 0).toFixed(2);
 }
 
-function escapeLike(str) {
+export function escapeLike(str) {
   return String(str).replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 

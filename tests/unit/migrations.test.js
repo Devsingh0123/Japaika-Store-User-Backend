@@ -21,6 +21,7 @@ import {
   Order,
   OrderItem,
   LegalPage,
+  Faq,
 } from '../../models/index.js';
 
 const require = createRequire(import.meta.url);
@@ -333,6 +334,7 @@ describe('Shared Sequelize migrations compatibility (all 24 migrations / 19 acti
       [Order, 'orders'],
       [OrderItem, 'order_items'],
       [LegalPage, 'legal_pages'],
+      [Faq, 'faqs'],
     ];
     for (const [model, tableName] of modelTablePairs) {
       const migratedCols = new Set(Object.keys(qi.activeTables.get(tableName).columns));

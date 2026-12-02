@@ -55,13 +55,11 @@ export function sanitizeCustomerHtml(html) {
     .trim();
 }
 
-function toPlainLegalPage(pageInstance) {
-  return typeof pageInstance.get === 'function'
-    ? pageInstance.get({ plain: true })
-    : pageInstance;
+export function toPlainRecord(instance) {
+  return typeof instance.get === 'function' ? instance.get({ plain: true }) : instance;
 }
 
-function toIsoOrNull(value) {
+export function toIsoOrNull(value) {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
@@ -69,7 +67,7 @@ function toIsoOrNull(value) {
 
 export function serializeLegalPageSummary(pageInstance) {
   if (!pageInstance) return null;
-  const plain = toPlainLegalPage(pageInstance);
+  const plain = toPlainRecord(pageInstance);
   const updatedAt = plain.updated_at ?? plain.updatedAt ?? null;
 
   return {
@@ -90,7 +88,7 @@ export function serializeLegalPageSummary(pageInstance) {
 export function serializeLegalPageDetail(pageInstance) {
   const base = serializeLegalPageSummary(pageInstance);
   if (!base) return null;
-  const plain = toPlainLegalPage(pageInstance);
+  const plain = toPlainRecord(pageInstance);
 
   return {
     ...base,

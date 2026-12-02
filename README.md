@@ -117,5 +117,7 @@ npm test
 | `POST` | `/api/v1/orders/:orderNumber/cancel` | Access Cookie | Pre-shipment self-cancellation (restores stock/coupon; preserves order & payment history) |
 | `GET` | `/api/v1/legal-pages` | Public | List published, non-deleted legal/policy page summaries (`?limit=1..50`) |
 | `GET` | `/api/v1/legal-pages/:slug` | Public | Get a published, non-deleted legal/policy page by slug (sanitized HTML content + SEO) |
+| `GET` | `/api/v1/faqs` | Public | List published, non-deleted FAQs + distinct published `categories` (`?category`, `?uncategorized`, `?search`, `?limit`) |
+| `GET` | `/api/v1/faqs/:id` | Public | Get a single published, non-deleted FAQ entry by UUID |
 | `GET` | `/api/v1/internal/orders/:orderNumber/invoice` | `X-Internal-Api-Key` | Internal invoice JSON endpoint consumed by `admin-backend` Invoice Proxy |
 | `GET` | `/api/v1/internal/orders/:orderNumber/invoice/pdf` | `X-Internal-Api-Key` | Internal A4 PDF invoice endpoint (`X-Invoice-Number` header) consumed by `admin-backend` |

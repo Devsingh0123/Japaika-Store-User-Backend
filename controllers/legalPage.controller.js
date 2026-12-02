@@ -1,7 +1,7 @@
 import * as legalPageService from '../services/legalPage.service.js';
 import { sendSuccess } from '../utils/http.js';
 
-const PUBLIC_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
+export const PUBLIC_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
 
 export async function listLegalPages(req, res) {
   const data = await legalPageService.listPublishedLegalPages(req.validatedQuery);
