@@ -417,6 +417,7 @@ export async function listProducts({
   categoryId,
   productType,
   featured,
+  bestSeller,
   inStock,
   onSale,
   minPrice,
@@ -499,6 +500,10 @@ export async function listProducts({
     where.isFeatured = featured;
   }
 
+  if (typeof bestSeller === 'boolean') {
+    where.isBestSeller = bestSeller;
+  }
+
   if (search) {
     const pattern = `%${escapeLike(search)}%`;
     const escapedPattern = sequelize.escape(pattern);
@@ -524,6 +529,13 @@ export async function listProducts({
     case 'featured':
       order = [
         ['isFeatured', 'DESC'],
+        ['publishedAt', 'DESC'],
+        ['created_at', 'DESC'],
+      ];
+      break;
+    case 'best_seller':
+      order = [
+        ['isBestSeller', 'DESC'],
         ['publishedAt', 'DESC'],
         ['created_at', 'DESC'],
       ];
@@ -622,6 +634,7 @@ export async function listProducts({
         shortDescription: product.shortDescription || null,
         productType: product.productType,
         isFeatured: Boolean(product.isFeatured),
+        isBestSeller: Boolean(product.isBestSeller),
         category: formatCategorySummary(cat, rootMap),
         primaryMedia,
         pricing,
@@ -704,6 +717,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     slug: product.slug,
     productType: product.productType,
     isFeatured: Boolean(product.isFeatured),
+    isBestSeller: Boolean(product.isBestSeller),
     shortDescription: product.shortDescription || null,
     description: product.description || null,
     traditionalSignificance: product.traditionalSignificance || null,

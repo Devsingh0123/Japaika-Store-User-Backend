@@ -48,6 +48,7 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    - `20261201002200-create-legal-pages.cjs` (`legal_pages` — admin-authored rich-text policy/legal pages with `draft`/`published` workflow, SEO metadata, admin attribution FKs, and soft delete)
    - `20261201002300-remove-show-in-footer-from-legal-pages.cjs` (`legal_pages` — drops `show_in_footer` and replaces footer composite index with generic `idx_legal_pages_status_sort`)
    - `20261201002400-create-faqs.cjs` (`faqs` — single-table dynamic FAQs with optional free-form `category`, `draft`/`published` workflow, `sort_order`, admin attribution FKs, and soft delete)
+   - `20261202002500-add-is-best-seller-to-products.cjs` (`products.is_best_seller` — admin-curated Best Seller boolean flag `DEFAULT 0` + `idx_products_is_best_seller`, preserving existing products)
 
    To import verified postal code datasets (`.json`, `.csv`, or `.tsv`) into `postal_codes`:
    ```bash
@@ -91,7 +92,7 @@ npm test
 | `GET` | `/api/v1/auth/me` | Access Cookie | Get currently authenticated customer profile |
 | `GET` | `/api/v1/categories` | Public | List active categories & nested active subcategories with market-aware counts (`?country=IN\|US`) and SEO |
 | `GET` | `/api/v1/categories/:slug` | Public | Get active category/subcategory details by slug (`?country=IN\|US`, with parent breadcrumb) |
-| `GET` | `/api/v1/products` | Public | Paginated catalog listing with regional pricing (`?country=IN\|US`), search (`search`/`q`), category, stock, sale, price range, and sort |
+| `GET` | `/api/v1/products` | Public | Paginated catalog listing with regional pricing (`?country=IN\|US`), search (`search`/`q`), category, `featured`, `bestSeller`, stock, sale, price range, and sort |
 | `GET` | `/api/v1/products/:slug` | Public | Full customer-safe product detail (`?country=IN\|US`, regional variant pricing, shared stock, unified image+video media, certificate, specs, shipping, SEO) |
 | `GET` | `/api/v1/banners` | Public | List active, in-schedule homepage banners (`?placement=homepage_hero\|homepage_promo&limit=10`) |
 | `GET` | `/api/v1/profile` | Access Cookie | Get authenticated customer profile + current `defaultAddress` |

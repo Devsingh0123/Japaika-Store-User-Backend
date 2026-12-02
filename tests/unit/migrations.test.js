@@ -53,6 +53,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261201002200-create-legal-pages.cjs',
   '20261201002300-remove-show-in-footer-from-legal-pages.cjs',
   '20261201002400-create-faqs.cjs',
+  '20261202002500-add-is-best-seller-to-products.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -110,8 +111,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 24 migrations / 19 active tables)', () => {
-  it('loads all 24 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 25 migrations / 19 active tables)', () => {
+  it('loads all 25 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -120,7 +121,7 @@ describe('Shared Sequelize migrations compatibility (all 24 migrations / 19 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 19 active tables (including single-table faqs, legal_pages without show_in_footer, customer blocking metadata, and 3-role admins) and rolls back cleanly', async () => {
+  it('migrates all 19 active tables (including products.is_best_seller, single-table faqs, legal_pages, and 3-role admins) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -311,6 +312,19 @@ describe('Shared Sequelize migrations compatibility (all 24 migrations / 19 acti
         `Expected index ${indexName} on faqs`
       );
     }
+
+    // Verify products.is_best_seller flag & index
+    const products = qi.activeTables.get('products').columns;
+    assert.ok(products.is_best_seller);
+    assert.equal(products.is_best_seller.allowNull, false);
+    assert.equal(products.is_best_seller.defaultValue, false);
+    assert.ok(
+      qi.indexes.some(
+        (idx) =>
+          idx.tableName === 'products' &&
+          idx.options?.name === 'idx_products_is_best_seller'
+      )
+    );
 
     // Verify order_items FK to orders uses RESTRICT (orders & items are permanently preserved)
     const orderItems = qi.activeTables.get('order_items').columns;

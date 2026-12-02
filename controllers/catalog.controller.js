@@ -31,6 +31,7 @@ export async function listProducts(req, res) {
     categoryId: q.categoryId,
     productType: q.productType,
     featured: q.featured,
+    bestSeller: q.bestSeller,
     inStock: q.inStock,
     onSale: q.onSale,
     minPrice: q.minPrice,

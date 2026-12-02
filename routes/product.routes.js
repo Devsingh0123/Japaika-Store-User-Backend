@@ -33,11 +33,14 @@ const listProductsQuerySchema = z
     categoryId: z.string().uuid('Invalid categoryId UUID.').optional(),
     productType: z.enum(['simple', 'variant']).optional(),
     featured: optionalBool,
+    bestSeller: optionalBool,
     inStock: optionalBool,
     onSale: optionalBool,
     minPrice: optionalNonNegativeNumber,
     maxPrice: optionalNonNegativeNumber,
-    sort: z.enum(['newest', 'featured', 'price_asc', 'price_desc', 'name_asc']).default('newest'),
+    sort: z
+      .enum(['newest', 'featured', 'best_seller', 'price_asc', 'price_desc', 'name_asc'])
+      .default('newest'),
   })
   .refine(
     (data) =>

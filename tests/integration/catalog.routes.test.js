@@ -214,6 +214,7 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       shortDescription: '5 Mukhi Nepali Rudraksha mala',
       gstRate: 5.0,
       isFeatured: false,
+      isBestSeller: true,
       publishedAt: new Date('2026-11-23T09:00:00.000Z'),
     });
     createdProductIds.push(activeSimpleProduct.id);
@@ -528,9 +529,53 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(usdPriceRes.status, 200);
       assert.equal(usdPriceRes.body.data.items.length, 1);
       assert.equal(usdPriceRes.body.data.items[0].id, activeSimpleProduct.id);
+
+      // Admin-curated bestSeller filtering (curated flag only; independent of featured & sales)
+      const bestSellerRes = await request(app).get(
+        `/api/v1/products?category=${rootGemstones.slug}&bestSeller=true`
+      );
+      assert.equal(bestSellerRes.status, 200);
+      assert.deepEqual(
+        bestSellerRes.body.data.items.map((p) => p.id),
+        [activeSimpleProduct.id]
+      );
+      assert.equal(bestSellerRes.body.data.items[0].isBestSeller, true);
+      assert.equal(bestSellerRes.body.data.items[0].isFeatured, false);
+
+      const nonBestSellerRes = await request(app).get(
+        `/api/v1/products?category=${rootGemstones.slug}&bestSeller=false`
+      );
+      assert.equal(nonBestSellerRes.status, 200);
+      assert.equal(nonBestSellerRes.body.data.items.length, 2);
+      assert.equal(
+        nonBestSellerRes.body.data.items.every((p) => p.isBestSeller === false),
+        true
+      );
+      assert.equal(
+        nonBestSellerRes.body.data.items.some((p) => p.id === activeVariantProduct.id),
+        true
+      );
+
+      // Curated featured=true remains independent of bestSeller
+      const featuredRes = await request(app).get(
+        `/api/v1/products?category=${rootGemstones.slug}&featured=true`
+      );
+      assert.equal(featuredRes.status, 200);
+      assert.deepEqual(
+        featuredRes.body.data.items.map((p) => p.id),
+        [activeVariantProduct.id]
+      );
+      assert.equal(featuredRes.body.data.items[0].isFeatured, true);
+      assert.equal(featuredRes.body.data.items[0].isBestSeller, false);
     });
 
-    it('supports sorting (price_asc, price_desc, name_asc) and pagination per market', async () => {
+    it('supports sorting (best_seller, price_asc, price_desc, name_asc) and pagination per market', async () => {
+      const bestSellerSortRes = await request(app).get(
+        `/api/v1/products?category=${rootGemstones.slug}&sort=best_seller`
+      );
+      assert.equal(bestSellerSortRes.status, 200);
+      assert.equal(bestSellerSortRes.body.data.items[0].id, activeSimpleProduct.id);
+      assert.equal(bestSellerSortRes.body.data.items[0].isBestSeller, true);
       const ascInRes = await request(app).get(
         `/api/v1/products?category=${rootGemstones.slug}&country=IN&sort=price_asc`
       );
@@ -573,6 +618,10 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
 
       const badLimit = await request(app).get('/api/v1/products?limit=200');
       assert.equal(badLimit.status, 400);
+
+      const badBestSeller = await request(app).get('/api/v1/products?bestSeller=yes');
+      assert.equal(badBestSeller.status, 400);
+      assert.equal(badBestSeller.body.error.code, 'VALIDATION_ERROR');
     });
   });
 
@@ -583,6 +632,8 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
 
       const pIn = resIn.body.data.product;
       assert.equal(pIn.id, activeVariantProduct.id);
+      assert.equal(pIn.isFeatured, true);
+      assert.equal(pIn.isBestSeller, false);
       assert.equal(pIn.pricing.country, 'IN');
       assert.equal(pIn.pricing.currency, 'INR');
       assert.equal(pIn.pricing.price, '20000.00');
