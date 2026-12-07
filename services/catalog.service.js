@@ -9,6 +9,7 @@ import {
   PRODUCT_MEDIA_TYPES,
   SUPPORTED_MARKETS,
   DEFAULT_COUNTRY,
+  DEFAULT_TAX_LABELS,
 } from '../models/index.js';
 import { AppError } from '../utils/http.js';
 
@@ -139,6 +140,51 @@ export function extractMarketPricing(pricesValue, market) {
   };
 }
 
+export function extractMarketTax(taxesValue, market) {
+  const countryCode = String(market?.country || DEFAULT_COUNTRY).trim().toUpperCase();
+  const defaultLabel = DEFAULT_TAX_LABELS[countryCode] || 'Tax';
+  const taxesObj = parseJsonField(taxesValue, null);
+
+  let entry = null;
+  if (taxesObj && typeof taxesObj === 'object' && !Array.isArray(taxesObj)) {
+    if (Object.prototype.hasOwnProperty.call(taxesObj, countryCode)) {
+      entry = taxesObj[countryCode];
+    } else {
+      const matchedKey = Object.keys(taxesObj).find(
+        (key) => String(key).trim().toUpperCase() === countryCode
+      );
+      if (matchedKey) entry = taxesObj[matchedKey];
+    }
+  }
+
+  const rawLabel =
+    entry && typeof entry === 'object' && typeof entry.label === 'string'
+      ? entry.label.trim()
+      : '';
+  const label = rawLabel ? rawLabel.slice(0, 32) : defaultLabel;
+
+  let rawRate = NaN;
+  if (entry && typeof entry === 'object') {
+    if (typeof entry.rate === 'number') {
+      rawRate = entry.rate;
+    } else if (typeof entry.rate === 'string' && entry.rate.trim() !== '') {
+      rawRate = Number(entry.rate.trim());
+    }
+  }
+
+  const rate =
+    Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100
+      ? Number(rawRate.toFixed(2))
+      : 0;
+
+  return {
+    country: countryCode,
+    label,
+    rate,
+    taxInclusive: true,
+  };
+}
+
 function formatVariant(variant, market) {
   const marketPrice = extractMarketPricing(variant.prices, market);
   if (!marketPrice) return null;
@@ -188,9 +234,11 @@ function buildPricingAndAvailability(product, formattedVariants, market) {
   const maxPrice = Math.max(...effectivePrices);
   const totalStock = formattedVariants.reduce((sum, v) => sum + v.stockQuantity, 0);
   const inStock = totalStock > 0;
+  const marketTax = extractMarketTax(product.taxes, market);
 
   return {
     defaultVariantId: defaultVariant.id,
+    marketTax,
     pricing: {
       country: market.country,
       currency: market.currency,
@@ -200,8 +248,9 @@ function buildPricingAndAvailability(product, formattedVariants, market) {
       minPrice: formatMoney(minPrice),
       maxPrice: formatMoney(maxPrice),
       discountPercent: defaultVariant.discountPercent,
-      gstInclusive: market.country === 'IN',
-      gstRate: formatMoney(product.gstRate),
+      taxInclusive: true,
+      taxLabel: marketTax.label,
+      taxRate: formatMoney(marketTax.rate),
     },
     availability: {
       inStock,
@@ -704,7 +753,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     )
     .map(formatMediaItem);
 
-  const { defaultVariantId, pricing, availability } = buildPricingAndAvailability(
+  const { defaultVariantId, marketTax, pricing, availability } = buildPricingAndAvailability(
     product,
     variants,
     market
@@ -729,8 +778,9 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     media,
     certificate: formatCertificate(product),
     tax: {
-      gstInclusive: market.country === 'IN',
-      gstRate: formatMoney(product.gstRate),
+      taxInclusive: true,
+      label: marketTax.label,
+      rate: formatMoney(marketTax.rate),
       hsnCode: product.hsnCode || null,
     },
     shipping: formatShipping(product),

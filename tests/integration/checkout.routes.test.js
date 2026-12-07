@@ -132,7 +132,10 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
       slug: slug('yellow-sapphire'),
       productType: 'simple',
       status: 'active',
-      gstRate: 3.0,
+      taxes: {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Sales Tax', rate: 8 },
+      },
       hsnCode: '7103',
     });
     createdProductIds.push(p1.id);
@@ -168,7 +171,10 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
       slug: slug('tulsi-mala'),
       productType: 'simple',
       status: 'active',
-      gstRate: 5.0,
+      taxes: {
+        IN: { label: 'GST', rate: 5 },
+        US: { label: 'Tax', rate: 0 },
+      },
     });
     createdProductIds.push(p2.id);
 
@@ -315,6 +321,9 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
     assert.equal(order.pricing.shippingAmount, '0.00');
     assert.equal(order.pricing.taxAmount, '471.84');
     assert.equal(order.pricing.grandTotalAmount, '16200.00');
+    assert.equal(order.items[0].hsnCode, '7103');
+    assert.equal(order.items[0].taxLabel, 'GST');
+    assert.equal(order.items[0].taxRate, '3.00');
     assert.equal(order.shippingAddress.district, 'Bengaluru Urban');
     assert.equal(razorpay.amountMinor, 1620000);
     assert.equal(razorpay.currency, 'INR');
@@ -393,6 +402,8 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
     assert.equal(order.pricing.shippingAmount, '15.00');
     assert.equal(order.pricing.taxAmount, '0.00');
     assert.equal(order.pricing.grandTotalAmount, '95.00');
+    assert.equal(order.items[0].taxLabel, 'Tax');
+    assert.equal(order.items[0].taxRate, '0.00');
     assert.equal(razorpay.amountMinor, 9500);
     assert.equal(razorpay.currency, 'USD');
 
@@ -553,7 +564,8 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
     assert.equal(invoiceData.invoiceNumber, firstIssuedInvoiceNumber);
     assert.equal(invoiceData.orderNumber, confirmedOrderNumber);
     assert.equal(invoiceData.invoiceStatus, 'issued');
-    assert.equal(invoiceData.gstInclusive, true);
+    assert.equal(invoiceData.taxInclusive, true);
+    assert.equal(invoiceData.taxLabel, 'GST');
     assert.equal(invoiceData.totals.grandTotalAmount, '16200.00');
     assert.equal(invoiceData.totals.taxAmount, '471.84');
     assert.equal(invoiceData.hsnSummary.length, 1);
@@ -749,5 +761,61 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
       Number(thirdInvoiceNumber.split('/').pop()),
       Number(secondIssuedInvoiceNumber.split('/').pop()) + 1
     );
+
+    // 9. US order on a product with non-zero US Sales Tax calculates embedded US tax & keeps taxInclusive pricing
+    const usTaxedCreateRes = await request(app)
+      .post('/api/v1/checkout/create-order')
+      .set('Cookie', customerCookie)
+      .send({
+        country: 'US',
+        addressId: usAddress.id,
+        items: [{ variantId: gemstoneVariant.id, quantity: 1 }],
+      });
+    assert.equal(usTaxedCreateRes.status, 201);
+    const usTaxedOrder = usTaxedCreateRes.body.data.order;
+    createdOrderIds.push(usTaxedOrder.id);
+
+    // $200.00 USD (>= $150 threshold -> $0 shipping), embedded 8% Sales Tax = 14.81 USD, grandTotal unchanged at 200.00 USD
+    assert.equal(usTaxedOrder.country, 'US');
+    assert.equal(usTaxedOrder.currency, 'USD');
+    assert.equal(usTaxedOrder.pricing.subtotalAmount, '200.00');
+    assert.equal(usTaxedOrder.pricing.shippingAmount, '0.00');
+    assert.equal(usTaxedOrder.pricing.taxAmount, '14.81');
+    assert.equal(usTaxedOrder.pricing.grandTotalAmount, '200.00');
+    assert.equal(usTaxedOrder.items[0].hsnCode, '7103');
+    assert.equal(usTaxedOrder.items[0].taxLabel, 'Sales Tax');
+    assert.equal(usTaxedOrder.items[0].taxRate, '8.00');
+    assert.equal(usTaxedOrder.items[0].taxAmount, '14.81');
+
+    const usTaxedPayId = `pay_${runTag}_US2`;
+    const usTaxedVerifyRes = await request(app)
+      .post('/api/v1/checkout/verify-payment')
+      .set('Cookie', customerCookie)
+      .send({
+        orderNumber: usTaxedOrder.orderNumber,
+        razorpayOrderId: usTaxedCreateRes.body.data.razorpay.razorpayOrderId,
+        razorpayPaymentId: usTaxedPayId,
+        razorpaySignature: computePaymentSignature(
+          {
+            razorpayOrderId: usTaxedCreateRes.body.data.razorpay.razorpayOrderId,
+            razorpayPaymentId: usTaxedPayId,
+          },
+          TEST_KEY_SECRET
+        ),
+      });
+    assert.equal(usTaxedVerifyRes.status, 200);
+
+    const usTaxedInvoiceRes = await request(app)
+      .get(`/api/v1/orders/${usTaxedOrder.orderNumber}/invoice`)
+      .set('Cookie', customerCookie);
+    assert.equal(usTaxedInvoiceRes.status, 200);
+    const usTaxedInvoice = usTaxedInvoiceRes.body.data.invoice;
+    assert.equal(usTaxedInvoice.invoiceType, 'TAX_INVOICE');
+    assert.equal(usTaxedInvoice.taxRegime, 'country_tax_inclusive');
+    assert.equal(usTaxedInvoice.taxInclusive, true);
+    assert.equal(usTaxedInvoice.taxLabel, 'Sales Tax');
+    assert.equal(usTaxedInvoice.hsnSummary.length, 0);
+    assert.equal(usTaxedInvoice.totals.taxableAmount, '185.19');
+    assert.equal(usTaxedInvoice.totals.taxAmount, '14.81');
   });
 });

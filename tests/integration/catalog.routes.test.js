@@ -111,7 +111,10 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
         { key: 'Treatment', value: 'Unheated' },
       ],
       variantOptions: [{ name: 'Weight', values: ['5 Ratti', '7 Ratti'] }],
-      gstRate: 3.0,
+      taxes: {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Sales Tax', rate: 8.25 },
+      },
       hsnCode: '7103',
       certificateUrl: 'https://res.cloudinary.com/demo/raw/upload/japaika-ecom/certificates/pukhraj.pdf',
       certificatePublicId: 'japaika-ecom/certificates/pukhraj',
@@ -212,7 +215,10 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       productType: 'simple',
       status: 'active',
       shortDescription: '5 Mukhi Nepali Rudraksha mala',
-      gstRate: 5.0,
+      taxes: {
+        IN: { label: 'GST', rate: 5 },
+        US: { label: 'Tax', rate: 0 },
+      },
       isFeatured: false,
       isBestSeller: true,
       publishedAt: new Date('2026-11-23T09:00:00.000Z'),
@@ -252,7 +258,10 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       slug: slug('rare-blue-sapphire'),
       productType: 'simple',
       status: 'active',
-      gstRate: 3.0,
+      taxes: {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Tax', rate: 0 },
+      },
       isFeatured: false,
       publishedAt: new Date('2026-11-23T07:00:00.000Z'),
     });
@@ -444,7 +453,9 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(variantItem.pricing.minPrice, '18000.00');
       assert.equal(variantItem.pricing.maxPrice, '28000.00');
       assert.equal(variantItem.pricing.discountPercent, 10);
-      assert.equal(variantItem.pricing.gstInclusive, true);
+      assert.equal(variantItem.pricing.taxInclusive, true);
+      assert.equal(variantItem.pricing.taxLabel, 'GST');
+      assert.equal(variantItem.pricing.taxRate, '3.00');
       assert.equal(variantItem.primaryMedia.mediaType, 'image');
       assert.equal(variantItem.primaryMedia.mediaPublicId, undefined);
       assert.equal(variantItem.hasCertificate, true);
@@ -471,7 +482,9 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(variantItem.pricing.minPrice, '252.00');
       assert.equal(variantItem.pricing.maxPrice, '390.00');
       assert.equal(variantItem.pricing.discountPercent, 10);
-      assert.equal(variantItem.pricing.gstInclusive, false);
+      assert.equal(variantItem.pricing.taxInclusive, true);
+      assert.equal(variantItem.pricing.taxLabel, 'Sales Tax');
+      assert.equal(variantItem.pricing.taxRate, '8.25');
     });
 
     it('supports market-aware subcategory filtering, search (name & SKU), featured, inStock, onSale, and price range', async () => {
@@ -638,7 +651,12 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(pIn.pricing.currency, 'INR');
       assert.equal(pIn.pricing.price, '20000.00');
       assert.equal(pIn.pricing.salePrice, '18000.00');
-      assert.deepEqual(pIn.tax, { gstInclusive: true, gstRate: '3.00', hsnCode: '7103' });
+      assert.deepEqual(pIn.tax, {
+        taxInclusive: true,
+        label: 'GST',
+        rate: '3.00',
+        hsnCode: '7103',
+      });
 
       assert.equal(pIn.variants.length, 2);
       const v1In = pIn.variants[0];
@@ -666,7 +684,12 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(pUs.pricing.currency, 'USD');
       assert.equal(pUs.pricing.price, '280.00');
       assert.equal(pUs.pricing.salePrice, '252.00');
-      assert.equal(pUs.tax.gstInclusive, false);
+      assert.deepEqual(pUs.tax, {
+        taxInclusive: true,
+        label: 'Sales Tax',
+        rate: '8.25',
+        hsnCode: '7103',
+      });
       assert.equal(pUs.variants[0].currency, 'USD');
       assert.equal(pUs.variants[0].price, '280.00');
       assert.equal(pUs.variants[0].stockQuantity, 2); // Shared inventory across countries

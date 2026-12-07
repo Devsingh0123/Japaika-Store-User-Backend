@@ -14,6 +14,7 @@ import {
   PRODUCT_STATUSES,
   PRODUCT_MEDIA_TYPES,
   DEFAULT_COUNTRY,
+  DEFAULT_TAX_LABELS,
   ORDER_STATUSES,
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
@@ -23,12 +24,14 @@ import {
   resolveMarket,
   parseJsonField,
   extractMarketPricing,
+  extractMarketTax,
   loadVisibleCategories,
 } from './catalog.service.js';
 import {
   toMinorUnits,
   formatMinorUnits,
   calculatePercentageDiscountMinor,
+  allocateOrderDiscountMinor,
   calculateMarketShipping,
   getMarketCouponThresholds,
 } from './coupon.service.js';
@@ -47,11 +50,10 @@ export function generateOrderNumber(now = new Date()) {
   return `JPK-${yyyy}${mm}${dd}-${randomSuffix}`;
 }
 
-export function calculateEmbeddedGstMinor(taxableAmountMinor, gstRate, country) {
-  if (country !== 'IN') return 0;
-  const rateNum = Number(gstRate || 0);
+export function calculateEmbeddedTaxMinor(taxableAmountMinor, taxRate) {
+  const rateNum = Number(taxRate || 0);
   if (!Number.isFinite(rateNum) || rateNum <= 0 || taxableAmountMinor <= 0) return 0;
-  // GST-inclusive price: tax = amount - amount / (1 + rate/100)
+  // All countries use tax-inclusive pricing: tax = amount - amount / (1 + rate/100)
   return Math.round(taxableAmountMinor - (taxableAmountMinor * 100) / (100 + rateNum));
 }
 
@@ -66,7 +68,8 @@ function selectPrimaryImageUrl(mediaItems = []) {
   return primaryImage ? primaryImage.mediaUrl : null;
 }
 
-export function serializeOrderItem(item) {
+export function serializeOrderItem(item, country = null) {
+  const defaultTaxLabel = DEFAULT_TAX_LABELS[String(country || '').trim().toUpperCase()] || 'Tax';
   return {
     id: item.id,
     productId: item.productId ?? null,
@@ -78,7 +81,8 @@ export function serializeOrderItem(item) {
     optionValues: parseJsonField(item.optionValues, null),
     imageUrl: item.imageUrl ?? null,
     hsnCode: item.hsnCode ?? null,
-    gstRate: formatMinorUnits(toMinorUnits(item.gstRate)),
+    taxLabel: item.taxLabel || defaultTaxLabel,
+    taxRate: formatMinorUnits(toMinorUnits(item.taxRate)),
     quantity: Number(item.quantity),
     unitPrice: formatMinorUnits(toMinorUnits(item.unitPrice)),
     unitSalePrice:
@@ -92,7 +96,9 @@ export function serializeOrderItem(item) {
 }
 
 export function serializeOrderDetail(order) {
-  const items = Array.isArray(order.items) ? order.items.map(serializeOrderItem) : [];
+  const items = Array.isArray(order.items)
+    ? order.items.map((item) => serializeOrderItem(item, order.country))
+    : [];
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -386,7 +392,7 @@ export async function createCheckoutOrder(
       await item.variant.decrement('stockQuantity', { by: item.quantity, transaction });
     }
 
-    // Shipping & embedded GST calculation
+    // Shipping & country-specific embedded tax calculation
     const shippingQuote = await calculateMarketShipping(market.country, payableSubtotalMinor, {
       hasValidItems: true,
       setting: shippingSetting,
@@ -398,17 +404,16 @@ export async function createCheckoutOrder(
     const orderId = crypto.randomUUID();
     const orderNumber = generateOrderNumber();
 
-    const orderItemPayloads = preparedItems.map((item) => {
-      // Proportional post-discount taxable value for embedded GST in IN
-      const discountedLineMinor =
-        subtotalMinor > 0
-          ? Math.round((item.lineTotalMinor * payableSubtotalMinor) / subtotalMinor)
-          : item.lineTotalMinor;
-      const itemTaxMinor = calculateEmbeddedGstMinor(
-        discountedLineMinor,
-        item.product.gstRate,
-        market.country
-      );
+    const itemDiscountsMinor = allocateOrderDiscountMinor(
+      preparedItems.map((item) => item.lineTotalMinor),
+      discountMinor
+    );
+
+    const orderItemPayloads = preparedItems.map((item, idx) => {
+      // Exact post-discount line amount matching invoice discount allocation without rounding drift
+      const discountedLineMinor = Math.max(0, item.lineTotalMinor - itemDiscountsMinor[idx]);
+      const marketTax = extractMarketTax(item.product.taxes, market);
+      const itemTaxMinor = calculateEmbeddedTaxMinor(discountedLineMinor, marketTax.rate);
       totalTaxMinor += itemTaxMinor;
 
       return {
@@ -423,7 +428,8 @@ export async function createCheckoutOrder(
         optionValues: parseJsonField(item.variant.optionValues, null),
         imageUrl: item.imageUrl,
         hsnCode: item.product.hsnCode ?? null,
-        gstRate: formatMinorUnits(toMinorUnits(item.product.gstRate)),
+        taxLabel: marketTax.label,
+        taxRate: formatMinorUnits(toMinorUnits(marketTax.rate)),
         quantity: item.quantity,
         unitPrice: formatMinorUnits(item.unitPriceMinor),
         unitSalePrice: item.unitSaleMinor !== null ? formatMinorUnits(item.unitSaleMinor) : null,

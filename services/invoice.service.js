@@ -6,9 +6,14 @@ import {
   OrderItem,
   ORDER_STATUSES,
   PAYMENT_STATUSES,
+  DEFAULT_TAX_LABELS,
 } from '../models/index.js';
 import { parseJsonField } from './catalog.service.js';
-import { toMinorUnits, formatMinorUnits } from './coupon.service.js';
+import {
+  toMinorUnits,
+  formatMinorUnits,
+  allocateOrderDiscountMinor,
+} from './coupon.service.js';
 import { AppError } from '../utils/http.js';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -253,16 +258,6 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
   const buyerStateNorm = normalizeStateName(shippingAddr.state);
   const isIntraState = isIndia && Boolean(sellerStateNorm) && sellerStateNorm === buyerStateNorm;
 
-  let taxRegime = 'export_zero_rated';
-  if (isIndia) {
-    taxRegime = isIntraState ? 'gst_intra_state' : 'gst_inter_state';
-  }
-
-  let invoiceType = 'EXPORT_INVOICE';
-  if (isIndia) {
-    invoiceType = seller.gstin ? 'TAX_INVOICE' : 'BILL_OF_SUPPLY';
-  }
-
   let invoiceStatus = 'issued';
   if (order.paymentStatus === PAYMENT_STATUSES.REFUNDED) {
     invoiceStatus = 'refunded';
@@ -270,8 +265,12 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
     invoiceStatus = 'cancelled';
   }
 
-  // Distribute order-level coupon discount across line items without rounding drift
-  let allocatedDiscountMinor = 0;
+  // Distribute order-level coupon discount across line items identically to checkout
+  const countryCode = String(order.country || 'IN').trim().toUpperCase();
+  const defaultTaxLabel = DEFAULT_TAX_LABELS[countryCode] || 'Tax';
+  const grossLineTotalsMinor = rawItems.map((item) => toMinorUnits(item.lineTotal));
+  const itemDiscountsMinor = allocateOrderDiscountMinor(grossLineTotalsMinor, totalDiscountMinor);
+
   let totalTaxableMinor = 0;
   let totalCgstMinor = 0;
   let totalSgstMinor = 0;
@@ -281,24 +280,13 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
   const hsnGroups = new Map();
 
   const items = rawItems.map((item, idx) => {
-    const grossLineTotalMinor = toMinorUnits(item.lineTotal);
-    const isLast = idx === rawItems.length - 1;
-
-    let itemDiscountMinor = 0;
-    if (totalDiscountMinor > 0 && subtotalMinor > 0) {
-      if (isLast) {
-        itemDiscountMinor = Math.max(0, totalDiscountMinor - allocatedDiscountMinor);
-      } else {
-        itemDiscountMinor = Math.round((grossLineTotalMinor * totalDiscountMinor) / subtotalMinor);
-        itemDiscountMinor = Math.min(itemDiscountMinor, totalDiscountMinor - allocatedDiscountMinor);
-      }
-      allocatedDiscountMinor += itemDiscountMinor;
-    }
-
+    const grossLineTotalMinor = grossLineTotalsMinor[idx];
+    const itemDiscountMinor = itemDiscountsMinor[idx];
     const netLineTotalMinor = Math.max(0, grossLineTotalMinor - itemDiscountMinor);
-    const itemTaxMinor = isIndia ? Math.min(netLineTotalMinor, toMinorUnits(item.taxAmount)) : 0;
+    const itemTaxMinor = Math.min(netLineTotalMinor, toMinorUnits(item.taxAmount));
     const taxableValueMinor = netLineTotalMinor - itemTaxMinor;
-    const gstRateMinor = isIndia ? toMinorUnits(item.gstRate) : 0;
+    const taxRateMinor = toMinorUnits(item.taxRate ?? 0);
+    const itemTaxLabel = String(item.taxLabel || '').trim() || defaultTaxLabel;
 
     let cgstRateMinor = 0;
     let sgstRateMinor = 0;
@@ -309,12 +297,12 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
 
     if (isIndia && itemTaxMinor > 0) {
       if (isIntraState) {
-        cgstRateMinor = Math.round(gstRateMinor / 2);
-        sgstRateMinor = gstRateMinor - cgstRateMinor;
+        cgstRateMinor = Math.round(taxRateMinor / 2);
+        sgstRateMinor = taxRateMinor - cgstRateMinor;
         cgstMinor = Math.floor(itemTaxMinor / 2);
         sgstMinor = itemTaxMinor - cgstMinor;
       } else {
-        igstRateMinor = gstRateMinor;
+        igstRateMinor = taxRateMinor;
         igstMinor = itemTaxMinor;
       }
     }
@@ -326,10 +314,10 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
     totalTaxMinor += itemTaxMinor;
 
     if (isIndia) {
-      const hsnKey = `${item.hsnCode || 'N/A'}|${formatMinorUnits(gstRateMinor)}`;
+      const hsnKey = `${item.hsnCode || 'N/A'}|${formatMinorUnits(taxRateMinor)}`;
       const existingGroup = hsnGroups.get(hsnKey) || {
         hsnCode: item.hsnCode || 'N/A',
-        gstRate: formatMinorUnits(gstRateMinor),
+        taxRate: formatMinorUnits(taxRateMinor),
         taxableValueMinor: 0,
         cgstMinor: 0,
         sgstMinor: 0,
@@ -356,7 +344,8 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
       grossLineTotal: formatMinorUnits(grossLineTotalMinor),
       discountAmount: formatMinorUnits(itemDiscountMinor),
       taxableValue: formatMinorUnits(taxableValueMinor),
-      gstRate: formatMinorUnits(gstRateMinor),
+      taxLabel: itemTaxLabel,
+      taxRate: formatMinorUnits(taxRateMinor),
       cgstRate: formatMinorUnits(cgstRateMinor),
       cgstAmount: formatMinorUnits(cgstMinor),
       sgstRate: formatMinorUnits(sgstRateMinor),
@@ -371,7 +360,7 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
   const hsnSummary = isIndia
     ? [...hsnGroups.values()].map((g) => ({
         hsnCode: g.hsnCode,
-        gstRate: g.gstRate,
+        taxRate: g.taxRate,
         taxableValue: formatMinorUnits(g.taxableValueMinor),
         cgstAmount: formatMinorUnits(g.cgstMinor),
         sgstAmount: formatMinorUnits(g.sgstMinor),
@@ -380,18 +369,51 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
       }))
     : [];
 
+  let taxRegime = 'export_zero_rated';
+  let invoiceType = 'EXPORT_INVOICE';
+  if (isIndia) {
+    taxRegime = isIntraState ? 'gst_intra_state' : 'gst_inter_state';
+    invoiceType = seller.gstin ? 'TAX_INVOICE' : 'BILL_OF_SUPPLY';
+  } else if (totalTaxMinor > 0) {
+    taxRegime = 'country_tax_inclusive';
+    invoiceType = 'TAX_INVOICE';
+  }
+
+  const distinctTaxedLabels = [
+    ...new Set(
+      items
+        .filter((i) => toMinorUnits(i.taxAmount) > 0)
+        .map((i) => i.taxLabel)
+        .filter(Boolean)
+    ),
+  ];
+
+  const taxLabel = isIndia
+    ? 'GST'
+    : distinctTaxedLabels.length === 1
+      ? distinctTaxedLabels[0]
+      : defaultTaxLabel;
+
   const issuedAtRaw = order.invoiceIssuedAt || order.paidAt || order.created_at || order.createdAt;
   const orderDateRaw = order.created_at || order.createdAt;
 
-  const notes = isIndia
-    ? [
-        'All prices are inclusive of applicable GST.',
-        'This is a computer-generated invoice and does not require a physical signature.',
-      ]
-    : [
-        'Export supply — 0% Indian GST applicable.',
-        'This is a computer-generated commercial invoice and does not require a physical signature.',
-      ];
+  let notes;
+  if (isIndia) {
+    notes = [
+      'All prices are inclusive of applicable GST.',
+      'This is a computer-generated invoice and does not require a physical signature.',
+    ];
+  } else if (totalTaxMinor > 0) {
+    notes = [
+      `All prices are inclusive of applicable ${taxLabel}.`,
+      'This is a computer-generated invoice and does not require a physical signature.',
+    ];
+  } else {
+    notes = [
+      'Export supply — 0% tax applicable.',
+      'This is a computer-generated commercial invoice and does not require a physical signature.',
+    ];
+  }
 
   return {
     invoiceNumber: order.invoiceNumber,
@@ -404,7 +426,8 @@ export function buildInvoiceData(order, seller = getSellerInvoiceProfile()) {
     country: order.country,
     currency: order.currency,
     taxRegime,
-    gstInclusive: isIndia,
+    taxInclusive: true,
+    taxLabel,
     placeOfSupply: shippingAddr.state || shippingAddr.country || order.country,
     seller,
     buyer: {
@@ -661,7 +684,7 @@ export function renderInvoicePdfBuffer(invoice) {
       doc.text('Qty', pageLeft + 246, topY + 6, { width: 26, align: 'right' });
       doc.text('Rate', pageLeft + 275, topY + 6, { width: 55, align: 'right' });
       doc.text('Taxable', pageLeft + 333, topY + 6, { width: 60, align: 'right' });
-      doc.text(invoice.gstInclusive ? 'GST' : 'Tax', pageLeft + 396, topY + 6, {
+      doc.text(invoice.taxLabel || (invoice.country === 'IN' ? 'GST' : 'Tax'), pageLeft + 396, topY + 6, {
         width: 52,
         align: 'right',
       });
@@ -691,8 +714,11 @@ export function renderInvoicePdfBuffer(invoice) {
       doc.text(String(item.quantity), pageLeft + 246, startY, { width: 26, align: 'right' });
       doc.text(item.unitEffectivePrice, pageLeft + 275, startY, { width: 55, align: 'right' });
       doc.text(item.taxableValue, pageLeft + 333, startY, { width: 60, align: 'right' });
+      const hasItemTax =
+        toMinorUnits(item.taxAmount) > 0 ||
+        (invoice.country === 'IN' && toMinorUnits(item.taxRate) > 0);
       doc.text(
-        invoice.gstInclusive ? `${item.taxAmount}\n(${item.gstRate}%)` : '0.00',
+        hasItemTax ? `${item.taxAmount}\n(${item.taxRate}%)` : '0.00',
         pageLeft + 396,
         startY,
         { width: 52, align: 'right' }
@@ -709,7 +735,7 @@ export function renderInvoicePdfBuffer(invoice) {
     }
 
     // HSN Summary (for IN invoices)
-    if (invoice.gstInclusive && invoice.hsnSummary.length > 0) {
+    if (invoice.country === 'IN' && invoice.hsnSummary.length > 0) {
       if (y > 680) {
         doc.addPage();
         y = 40;
@@ -732,7 +758,7 @@ export function renderInvoicePdfBuffer(invoice) {
       doc.font('Helvetica').fontSize(8).fillColor('#1f2937');
       for (const row of invoice.hsnSummary) {
         doc.text(row.hsnCode, pageLeft + 6, y, { width: 70 });
-        doc.text(`${row.gstRate}%`, pageLeft + 80, y, { width: 50, align: 'right' });
+        doc.text(`${row.taxRate}%`, pageLeft + 80, y, { width: 50, align: 'right' });
         doc.text(row.taxableValue, pageLeft + 140, y, { width: 90, align: 'right' });
         doc.text(row.cgstAmount, pageLeft + 235, y, { width: 65, align: 'right' });
         doc.text(row.sgstAmount, pageLeft + 305, y, { width: 65, align: 'right' });
@@ -768,7 +794,7 @@ export function renderInvoicePdfBuffer(invoice) {
         : 'Discount:';
       addTotalRow(discLabel, `-${invoice.totals.discountAmount}`);
     }
-    if (invoice.gstInclusive) {
+    if (invoice.country === 'IN') {
       addTotalRow('Taxable Value:', invoice.totals.taxableAmount);
       if (invoice.taxRegime === 'gst_intra_state') {
         addTotalRow('CGST:', invoice.totals.cgstAmount);
@@ -776,6 +802,9 @@ export function renderInvoicePdfBuffer(invoice) {
       } else {
         addTotalRow('IGST:', invoice.totals.igstAmount);
       }
+    } else if (toMinorUnits(invoice.totals.taxAmount) > 0) {
+      addTotalRow('Taxable Value:', invoice.totals.taxableAmount);
+      addTotalRow(`${invoice.taxLabel || 'Tax'}:`, invoice.totals.taxAmount);
     }
     addTotalRow('Shipping:', invoice.totals.shippingAmount);
     doc.moveTo(totalsX, y).lineTo(pageLeft + contentWidth, y).strokeColor('#9ca3af').lineWidth(0.75).stroke();

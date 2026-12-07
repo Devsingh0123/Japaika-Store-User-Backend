@@ -71,6 +71,37 @@ export function calculatePercentageDiscountMinor({
   };
 }
 
+/**
+ * Distributes an order-level discount across line totals in minor units without rounding drift,
+ * absorbing any rounding remainder on the final line item.
+ */
+export function allocateOrderDiscountMinor(lineTotalsMinor = [], totalDiscountMinor = 0) {
+  const safeTotalDiscount = Math.max(0, Math.round(Number(totalDiscountMinor || 0)));
+  const subtotalMinor = lineTotalsMinor.reduce(
+    (sum, val) => sum + Math.max(0, Math.round(Number(val || 0))),
+    0
+  );
+
+  if (safeTotalDiscount <= 0 || subtotalMinor <= 0 || lineTotalsMinor.length === 0) {
+    return lineTotalsMinor.map(() => 0);
+  }
+
+  let allocated = 0;
+  return lineTotalsMinor.map((rawLine, idx) => {
+    const lineMinor = Math.max(0, Math.round(Number(rawLine || 0)));
+    const isLast = idx === lineTotalsMinor.length - 1;
+    let itemDiscount;
+    if (isLast) {
+      itemDiscount = Math.max(0, Math.min(lineMinor, safeTotalDiscount - allocated));
+    } else {
+      itemDiscount = Math.round((lineMinor * safeTotalDiscount) / subtotalMinor);
+      itemDiscount = Math.max(0, Math.min(lineMinor, itemDiscount, safeTotalDiscount - allocated));
+    }
+    allocated += itemDiscount;
+    return itemDiscount;
+  });
+}
+
 export async function calculateMarketShipping(
   country,
   payableSubtotalMinor,

@@ -7,6 +7,8 @@ import {
   buildInvoiceData,
   renderInvoicePdfBuffer,
 } from '../../services/invoice.service.js';
+import { extractMarketTax } from '../../services/catalog.service.js';
+import { allocateOrderDiscountMinor } from '../../services/coupon.service.js';
 
 describe('invoice.service unit tests', () => {
   it('computes Indian Financial Year accurately across March 31 / April 1 IST boundary', () => {
@@ -77,7 +79,8 @@ describe('invoice.service unit tests', () => {
           variantTitle: '5 Ratti',
           sku: 'PUKH-5R',
           hsnCode: '7103',
-          gstRate: '3.00',
+          taxLabel: 'GST',
+          taxRate: '3.00',
           quantity: 1,
           unitPrice: '1200.00',
           unitEffectivePrice: '1200.00',
@@ -89,7 +92,8 @@ describe('invoice.service unit tests', () => {
           variantTitle: '108 Beads',
           sku: 'TULSI-108',
           hsnCode: '7117',
-          gstRate: '5.00',
+          taxLabel: 'GST',
+          taxRate: '5.00',
           quantity: 1,
           unitPrice: '800.00',
           unitEffectivePrice: '800.00',
@@ -156,7 +160,8 @@ describe('invoice.service unit tests', () => {
           productName: 'Rudraksha',
           sku: 'RUD-5M',
           hsnCode: '7117',
-          gstRate: '3.00',
+          taxLabel: 'GST',
+          taxRate: '3.00',
           quantity: 1,
           unitPrice: '1000.00',
           unitEffectivePrice: '1000.00',
@@ -203,7 +208,8 @@ describe('invoice.service unit tests', () => {
         {
           productName: 'Tulsi Mala',
           sku: 'TULSI-1',
-          gstRate: '5.00',
+          taxLabel: 'Tax',
+          taxRate: '0.00',
           quantity: 2,
           unitPrice: '40.00',
           unitEffectivePrice: '40.00',
@@ -216,7 +222,8 @@ describe('invoice.service unit tests', () => {
     const usInvoice = buildInvoiceData(usOrder);
     assert.equal(usInvoice.invoiceType, 'EXPORT_INVOICE');
     assert.equal(usInvoice.taxRegime, 'export_zero_rated');
-    assert.equal(usInvoice.gstInclusive, false);
+    assert.equal(usInvoice.taxInclusive, true);
+    assert.equal(usInvoice.taxLabel, 'Tax');
     assert.equal(usInvoice.hsnSummary.length, 0);
     assert.equal(usInvoice.totals.taxAmount, '0.00');
     assert.equal(usInvoice.totals.grandTotalAmount, '95.00');
@@ -224,5 +231,119 @@ describe('invoice.service unit tests', () => {
 
     const usPdf = await renderInvoicePdfBuffer(usInvoice);
     assert.equal(usPdf.subarray(0, 5).toString('ascii'), '%PDF-');
+
+    const usTaxedOrder = {
+      ...usOrder,
+      orderNumber: 'JPK-20261127-GG44HH',
+      invoiceNumber: 'JPK/26-27/00004',
+      taxAmount: '5.93',
+      items: [
+        {
+          productName: 'Tulsi Mala',
+          sku: 'TULSI-1',
+          taxLabel: 'Sales Tax',
+          taxRate: '8.00',
+          quantity: 2,
+          unitPrice: '40.00',
+          unitEffectivePrice: '40.00',
+          lineTotal: '80.00',
+          taxAmount: '5.93',
+        },
+      ],
+    };
+
+    const usTaxedInvoice = buildInvoiceData(usTaxedOrder);
+    assert.equal(usTaxedInvoice.invoiceType, 'TAX_INVOICE');
+    assert.equal(usTaxedInvoice.taxRegime, 'country_tax_inclusive');
+    assert.equal(usTaxedInvoice.taxInclusive, true);
+    assert.equal(usTaxedInvoice.taxLabel, 'Sales Tax');
+    assert.equal(usTaxedInvoice.hsnSummary.length, 0);
+    assert.equal(usTaxedInvoice.items[0].taxLabel, 'Sales Tax');
+    assert.equal(usTaxedInvoice.items[0].taxRate, '8.00');
+    assert.equal(usTaxedInvoice.items[0].taxAmount, '5.93');
+    assert.equal(usTaxedInvoice.totals.taxableAmount, '74.07');
+    assert.equal(usTaxedInvoice.totals.taxAmount, '5.93');
+
+    const usTaxedPdf = await renderInvoicePdfBuffer(usTaxedInvoice);
+    assert.equal(usTaxedPdf.subarray(0, 5).toString('ascii'), '%PDF-');
+
+    // Mixed-label non-IN order falls back to generic order-level 'Tax' while preserving item-level labels
+    const mixedLabelOrder = {
+      ...usTaxedOrder,
+      orderNumber: 'JPK-20261127-HH55II',
+      invoiceNumber: 'JPK/26-27/00005',
+      subtotalAmount: '100.00',
+      taxAmount: '8.72',
+      grandTotalAmount: '115.00',
+      items: [
+        {
+          productName: 'Item A',
+          sku: 'ITEM-A',
+          taxLabel: 'Sales Tax',
+          taxRate: '8.00',
+          quantity: 1,
+          unitPrice: '50.00',
+          unitEffectivePrice: '50.00',
+          lineTotal: '50.00',
+          taxAmount: '3.70',
+        },
+        {
+          productName: 'Item B',
+          sku: 'ITEM-B',
+          taxLabel: 'VAT',
+          taxRate: '11.15',
+          quantity: 1,
+          unitPrice: '50.00',
+          unitEffectivePrice: '50.00',
+          lineTotal: '50.00',
+          taxAmount: '5.02',
+        },
+      ],
+    };
+    const mixedInvoice = buildInvoiceData(mixedLabelOrder);
+    assert.equal(mixedInvoice.taxRegime, 'country_tax_inclusive');
+    assert.equal(mixedInvoice.taxLabel, 'Tax');
+    assert.equal(mixedInvoice.items[0].taxLabel, 'Sales Tax');
+    assert.equal(mixedInvoice.items[1].taxLabel, 'VAT');
+  });
+
+  it('safely extracts country tax rules and allocates order discounts without rounding drift', () => {
+    // Missing, null, lowercase, malformed, boolean, negative, and >100 rates
+    assert.deepEqual(extractMarketTax(null, { country: 'IN' }), {
+      country: 'IN',
+      label: 'GST',
+      rate: 0,
+      taxInclusive: true,
+    });
+    assert.deepEqual(extractMarketTax({}, { country: 'US' }), {
+      country: 'US',
+      label: 'Tax',
+      rate: 0,
+      taxInclusive: true,
+    });
+    assert.deepEqual(
+      extractMarketTax({ in: { label: '  GST  ', rate: '3.256' } }, { country: 'IN' }),
+      { country: 'IN', label: 'GST', rate: 3.26, taxInclusive: true }
+    );
+    assert.deepEqual(
+      extractMarketTax({ US: { label: '   ', rate: true } }, { country: 'US' }),
+      { country: 'US', label: 'Tax', rate: 0, taxInclusive: true }
+    );
+    assert.deepEqual(
+      extractMarketTax({ US: { label: 'Sales Tax', rate: 150 } }, { country: 'US' }),
+      { country: 'US', label: 'Sales Tax', rate: 0, taxInclusive: true }
+    );
+    assert.deepEqual(
+      extractMarketTax({ US: { label: 'Sales Tax', rate: -5 } }, { country: 'US' }),
+      { country: 'US', label: 'Sales Tax', rate: 0, taxInclusive: true }
+    );
+
+    // 3 equal 1000-minor-unit items sharing 100 minor units of discount -> [33, 33, 34] (sum === 100)
+    const allocated = allocateOrderDiscountMinor([1000, 1000, 1000], 100);
+    assert.deepEqual(allocated, [33, 33, 34]);
+    assert.equal(
+      allocated.reduce((a, b) => a + b, 0),
+      100
+    );
   });
 });

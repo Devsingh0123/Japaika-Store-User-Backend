@@ -50,7 +50,10 @@ describe('Customer Coupon & Browser-Cart Validation API integration tests (/api/
       slug: slug('ceylon-sapphire'),
       productType: 'simple',
       status: 'active',
-      gstRate: 3.0,
+      taxes: {
+        IN: { label: 'GST', rate: 3 },
+        US: { label: 'Tax', rate: 0 },
+      },
     });
     createdProductIds.push(product1.id);
 
@@ -75,7 +78,10 @@ describe('Customer Coupon & Browser-Cart Validation API integration tests (/api/
       slug: slug('india-rudraksha'),
       productType: 'simple',
       status: 'active',
-      gstRate: 5.0,
+      taxes: {
+        IN: { label: 'GST', rate: 5 },
+        US: { label: 'Tax', rate: 0 },
+      },
     });
     createdProductIds.push(product2.id);
 

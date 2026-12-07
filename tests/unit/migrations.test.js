@@ -54,6 +54,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261201002300-remove-show-in-footer-from-legal-pages.cjs',
   '20261201002400-create-faqs.cjs',
   '20261202002500-add-is-best-seller-to-products.cjs',
+  '20261204002600-replace-gst-rate-with-taxes-json.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -111,8 +112,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 25 migrations / 19 active tables)', () => {
-  it('loads all 25 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 26 migrations / 19 active tables)', () => {
+  it('loads all 26 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -313,11 +314,16 @@ describe('Shared Sequelize migrations compatibility (all 25 migrations / 19 acti
       );
     }
 
-    // Verify products.is_best_seller flag & index
+    // Verify products.is_best_seller, products.taxes JSON (gst_rate replaced, hsn_code kept), and order_items snapshot columns
     const products = qi.activeTables.get('products').columns;
     assert.ok(products.is_best_seller);
     assert.equal(products.is_best_seller.allowNull, false);
     assert.equal(products.is_best_seller.defaultValue, false);
+    assert.equal(products.gst_rate, undefined);
+    assert.ok(products.taxes);
+    assert.equal(products.taxes.type.key, 'JSON');
+    assert.equal(products.taxes.allowNull, false);
+    assert.ok(products.hsn_code);
     assert.ok(
       qi.indexes.some(
         (idx) =>
@@ -328,6 +334,12 @@ describe('Shared Sequelize migrations compatibility (all 25 migrations / 19 acti
 
     // Verify order_items FK to orders uses RESTRICT (orders & items are permanently preserved)
     const orderItems = qi.activeTables.get('order_items').columns;
+    assert.equal(orderItems.gst_rate, undefined);
+    assert.ok(orderItems.tax_label);
+    assert.equal(orderItems.tax_label.allowNull, false);
+    assert.ok(orderItems.tax_rate);
+    assert.equal(orderItems.tax_rate.allowNull, false);
+    assert.ok(orderItems.hsn_code);
     assert.deepEqual(orderItems.order_id.references, { model: 'orders', key: 'id' });
     assert.equal(orderItems.order_id.onDelete, 'RESTRICT');
 

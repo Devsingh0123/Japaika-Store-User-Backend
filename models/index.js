@@ -8,6 +8,7 @@ import defineProductVariantModel, {
   SUPPORTED_MARKETS,
   SUPPORTED_COUNTRIES,
   DEFAULT_COUNTRY,
+  DEFAULT_TAX_LABELS,
 } from './productVariant.model.js';
 import defineProductMediaModel, { PRODUCT_MEDIA_TYPES } from './productMedia.model.js';
 import defineBannerModel, { BANNER_PLACEMENTS } from './banner.model.js';
@@ -196,6 +197,7 @@ export {
   SUPPORTED_MARKETS,
   SUPPORTED_COUNTRIES,
   DEFAULT_COUNTRY,
+  DEFAULT_TAX_LABELS,
   ADDRESS_LABELS,
   ADDRESS_COUNTRY_RULES,
   COUPON_VISIBILITIES,
@@ -241,6 +243,7 @@ export default {
   SUPPORTED_MARKETS,
   SUPPORTED_COUNTRIES,
   DEFAULT_COUNTRY,
+  DEFAULT_TAX_LABELS,
   ADDRESS_LABELS,
   ADDRESS_COUNTRY_RULES,
   COUPON_VISIBILITIES,
