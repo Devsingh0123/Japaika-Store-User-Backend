@@ -1,12 +1,22 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  validateBody,
   validateQuery,
   validateParams,
   optionalBool,
   countryQueryField,
+  createSlugParamsSchema,
 } from '../middlewares/validate.middleware.js';
+import requireCustomerAuth from '../middlewares/auth.middleware.js';
+import { reviewWriteLimiter } from '../middlewares/rateLimit.middleware.js';
+import { uploadReviewImages } from '../middlewares/upload.middleware.js';
+import {
+  listProductReviewsQuerySchema,
+  createReviewBodySchema,
+} from './review.routes.js';
 import * as catalogController from '../controllers/catalog.controller.js';
+import * as reviewController from '../controllers/review.controller.js';
 
 const optionalNonNegativeNumber = z
   .string()
@@ -39,7 +49,7 @@ const listProductsQuerySchema = z
     minPrice: optionalNonNegativeNumber,
     maxPrice: optionalNonNegativeNumber,
     sort: z
-      .enum(['newest', 'featured', 'best_seller', 'price_asc', 'price_desc', 'name_asc'])
+      .enum(['newest', 'featured', 'best_seller', 'rating', 'price_asc', 'price_desc', 'name_asc'])
       .default('newest'),
   })
   .refine(
@@ -55,18 +65,32 @@ const getProductQuerySchema = z.object({
   country: countryQueryField,
 });
 
-const productSlugParamsSchema = z.object({
-  slug: z
-    .string()
-    .trim()
-    .min(1, 'Product slug is required.')
-    .max(220, 'Product slug is too long.')
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/i, 'Invalid product slug format.'),
-});
+const productSlugParamsSchema = createSlugParamsSchema('Product', 220);
 
 const router = Router();
 
 router.get('/', validateQuery(listProductsQuerySchema), catalogController.listProducts);
+router.get(
+  '/:slug/reviews',
+  validateParams(productSlugParamsSchema),
+  validateQuery(listProductReviewsQuerySchema),
+  reviewController.listProductReviews
+);
+router.get(
+  '/:slug/reviews/me',
+  requireCustomerAuth,
+  validateParams(productSlugParamsSchema),
+  reviewController.getMyProductReviewStatus
+);
+router.post(
+  '/:slug/reviews',
+  requireCustomerAuth,
+  reviewWriteLimiter,
+  validateParams(productSlugParamsSchema),
+  uploadReviewImages(),
+  validateBody(createReviewBodySchema),
+  reviewController.createProductReview
+);
 router.get(
   '/:slug',
   validateParams(productSlugParamsSchema),

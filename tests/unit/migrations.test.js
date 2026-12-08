@@ -22,6 +22,7 @@ import {
   OrderItem,
   LegalPage,
   Faq,
+  Review,
 } from '../../models/index.js';
 
 const require = createRequire(import.meta.url);
@@ -55,6 +56,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261201002400-create-faqs.cjs',
   '20261202002500-add-is-best-seller-to-products.cjs',
   '20261204002600-replace-gst-rate-with-taxes-json.cjs',
+  '20261208002700-create-reviews.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -112,8 +114,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 26 migrations / 19 active tables)', () => {
-  it('loads all 26 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 27 migrations / 20 active tables)', () => {
+  it('loads all 27 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -122,7 +124,7 @@ describe('Shared Sequelize migrations compatibility (all 26 migrations / 19 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 19 active tables (including products.is_best_seller, single-table faqs, legal_pages, and 3-role admins) and rolls back cleanly', async () => {
+  it('migrates all 20 active tables (including reviews, products.taxes, products.is_best_seller, single-table faqs, legal_pages, and 3-role admins) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -153,6 +155,7 @@ describe('Shared Sequelize migrations compatibility (all 26 migrations / 19 acti
       'invoice_sequences',
       'legal_pages',
       'faqs',
+      'reviews',
     ]);
 
     // Verify InnoDB + utf8mb4 across all 19 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences)
@@ -343,6 +346,47 @@ describe('Shared Sequelize migrations compatibility (all 26 migrations / 19 acti
     assert.deepEqual(orderItems.order_id.references, { model: 'orders', key: 'id' });
     assert.equal(orderItems.order_id.onDelete, 'RESTRICT');
 
+    // Verify reviews schema, enums, FKs, unique constraint, and moderation/query indexes
+    const reviews = qi.activeTables.get('reviews').columns;
+    assert.deepEqual(reviews.product_id.references, { model: 'products', key: 'id' });
+    assert.equal(reviews.product_id.onDelete, 'CASCADE');
+    assert.deepEqual(reviews.user_id.references, { model: 'users', key: 'id' });
+    assert.equal(reviews.user_id.allowNull, true);
+    assert.equal(reviews.user_id.onDelete, 'SET NULL');
+    assert.deepEqual(reviews.order_id.references, { model: 'orders', key: 'id' });
+    assert.equal(reviews.order_id.allowNull, true);
+    assert.deepEqual(reviews.source.type.values, ['customer', 'admin']);
+    assert.equal(reviews.source.defaultValue, 'customer');
+    assert.deepEqual(reviews.status.type.values, ['pending', 'approved', 'rejected']);
+    assert.equal(reviews.status.defaultValue, 'pending');
+    assert.equal(reviews.images.type.key, 'JSON');
+    assert.equal(reviews.is_verified_purchase.defaultValue, false);
+    assert.ok(
+      qi.indexes.some(
+        (idx) =>
+          idx.tableName === 'reviews' &&
+          idx.options?.name === 'uq_reviews_product_user' &&
+          idx.options?.unique === true
+      )
+    );
+    for (const indexName of [
+      'idx_reviews_product_status_created',
+      'idx_reviews_status_created',
+      'idx_reviews_user_created',
+      'idx_reviews_order_id',
+      'idx_reviews_rating',
+      'idx_reviews_moderated_by_admin_id',
+      'idx_reviews_created_by_admin_id',
+      'idx_reviews_updated_by_admin_id',
+    ]) {
+      assert.ok(
+        qi.indexes.some(
+          (idx) => idx.tableName === 'reviews' && idx.options?.name === indexName
+        ),
+        `Expected index ${indexName} on reviews`
+      );
+    }
+
     // Verify user-backend Sequelize models align with migrated columns
     const modelTablePairs = [
       [User, 'users'],
@@ -361,6 +405,7 @@ describe('Shared Sequelize migrations compatibility (all 26 migrations / 19 acti
       [OrderItem, 'order_items'],
       [LegalPage, 'legal_pages'],
       [Faq, 'faqs'],
+      [Review, 'reviews'],
     ];
     for (const [model, tableName] of modelTablePairs) {
       const migratedCols = new Set(Object.keys(qi.activeTables.get(tableName).columns));

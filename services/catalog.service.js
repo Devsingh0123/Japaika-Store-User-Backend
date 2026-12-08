@@ -11,6 +11,10 @@ import {
   DEFAULT_COUNTRY,
   DEFAULT_TAX_LABELS,
 } from '../models/index.js';
+import {
+  getRatingSummariesForProducts,
+  getRatingSummaryForProduct,
+} from './review.service.js';
 import { AppError } from '../utils/http.js';
 
 export function resolveMarket(country = DEFAULT_COUNTRY) {
@@ -604,6 +608,24 @@ export async function listProducts({
     case 'name_asc':
       order = [['name', 'ASC']];
       break;
+    case 'rating':
+      order = [
+        [
+          sequelize.literal(
+            "(SELECT COALESCE(AVG(r.rating), 0) FROM reviews r WHERE r.product_id = `Product`.`id` AND r.status = 'approved' AND r.deleted_at IS NULL)"
+          ),
+          'DESC',
+        ],
+        [
+          sequelize.literal(
+            "(SELECT COUNT(*) FROM reviews r WHERE r.product_id = `Product`.`id` AND r.status = 'approved' AND r.deleted_at IS NULL)"
+          ),
+          'DESC',
+        ],
+        ['publishedAt', 'DESC'],
+        ['created_at', 'DESC'],
+      ];
+      break;
     case 'newest':
     default:
       order = [
@@ -637,22 +659,25 @@ export async function listProducts({
 
   const orderedIds = idRows.map((r) => r.id);
 
-  const products = await Product.findAll({
-    where: { id: { [Op.in]: orderedIds } },
-    include: [
-      {
-        model: ProductVariant,
-        as: 'variants',
-        where: { isActive: true },
-        required: true,
-      },
-      {
-        model: ProductMedia,
-        as: 'media',
-        required: false,
-      },
-    ],
-  });
+  const [products, ratingSummaries] = await Promise.all([
+    Product.findAll({
+      where: { id: { [Op.in]: orderedIds } },
+      include: [
+        {
+          model: ProductVariant,
+          as: 'variants',
+          where: { isActive: true },
+          required: true,
+        },
+        {
+          model: ProductMedia,
+          as: 'media',
+          required: false,
+        },
+      ],
+    }),
+    getRatingSummariesForProducts(orderedIds),
+  ]);
 
   const productById = new Map(products.map((p) => [p.id, p]));
 
@@ -688,6 +713,7 @@ export async function listProducts({
         primaryMedia,
         pricing,
         availability,
+        ratingSummary: ratingSummaries.get(product.id) || { averageRating: 0, totalReviews: 0 },
         hasCertificate: Boolean(product.certificateUrl),
         publishedAt: product.publishedAt || null,
       };
@@ -753,6 +779,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     )
     .map(formatMediaItem);
 
+  const ratingSummary = await getRatingSummaryForProduct(product.id);
   const { defaultVariantId, marketTax, pricing, availability } = buildPricingAndAvailability(
     product,
     variants,
@@ -787,6 +814,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     seo: formatSeo(product),
     pricing,
     availability,
+    ratingSummary,
     defaultVariantId,
     variants,
     publishedAt: product.publishedAt || null,

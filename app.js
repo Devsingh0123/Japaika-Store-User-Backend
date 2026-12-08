@@ -14,6 +14,7 @@ import checkoutRoutes from './routes/checkout.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import legalPageRoutes from './routes/legalPage.routes.js';
 import faqRoutes from './routes/faq.routes.js';
+import reviewRoutes from './routes/review.routes.js';
 import internalRoutes from './routes/internal.routes.js';
 import * as checkoutController from './controllers/checkout.controller.js';
 import { notFoundHandler, errorHandler } from './middlewares/error.middleware.js';
@@ -112,6 +113,7 @@ app.use('/api/v1/checkout', checkoutRoutes);
 app.use('/api/v1/orders', orderRoutes);
 app.use('/api/v1/legal-pages', legalPageRoutes);
 app.use('/api/v1/faqs', faqRoutes);
+app.use('/api/v1/reviews', reviewRoutes);
 app.use('/api/v1/internal', internalRoutes);
 app.post('/api/v1/webhooks/razorpay', checkoutController.handleRazorpayWebhook);
 

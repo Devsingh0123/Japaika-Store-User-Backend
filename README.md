@@ -120,5 +120,12 @@ npm test
 | `GET` | `/api/v1/legal-pages/:slug` | Public | Get a published, non-deleted legal/policy page by slug (sanitized HTML content + SEO) |
 | `GET` | `/api/v1/faqs` | Public | List published, non-deleted FAQs + distinct published `categories` (`?category`, `?uncategorized`, `?search`, `?limit`) |
 | `GET` | `/api/v1/faqs/:id` | Public | Get a single published, non-deleted FAQ entry by UUID |
+| `GET` | `/api/v1/products/:slug/reviews` | Public | List paginated approved product reviews + product `summary` (`averageRating`, `totalReviews`, `distribution` 1–5) |
+| `GET` | `/api/v1/products/:slug/reviews/me` | Access Cookie | Check delivered-order review eligibility and fetch customer's own review (including moderation status) |
+| `POST` | `/api/v1/products/:slug/reviews` | Access Cookie | Submit a verified-purchase product review (`1`–`5`, optional title & direct multipart photo uploads max 5 × 5MB; created as `pending`) |
+| `GET` | `/api/v1/reviews` | Public | List paginated approved global reviews across all active products + independent global `summary` |
+| `GET` | `/api/v1/reviews/me` | Access Cookie | List authenticated customer's own reviews across all products (`?status=pending\|approved\|rejected`) |
+| `PATCH` | `/api/v1/reviews/:id` | Access Cookie | Edit own review (resets `status` back to `pending` for re-moderation) |
+| `DELETE` | `/api/v1/reviews/:id` | Access Cookie | Delete own review (frees `(product_id, user_id)` slot for future re-submission) |
 | `GET` | `/api/v1/internal/orders/:orderNumber/invoice` | `X-Internal-Api-Key` | Internal invoice JSON endpoint consumed by `admin-backend` Invoice Proxy |
 | `GET` | `/api/v1/internal/orders/:orderNumber/invoice/pdf` | `X-Internal-Api-Key` | Internal A4 PDF invoice endpoint (`X-Invoice-Number` header) consumed by `admin-backend` |

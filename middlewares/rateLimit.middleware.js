@@ -48,3 +48,10 @@ export const refreshLimiter = makeLimiter({
   limit: 30,
   message: 'Too many session refresh requests. Please try again later.',
 });
+
+export const reviewWriteLimiter = makeLimiter({
+  limit: 20,
+  message: 'Too many review submissions or updates. Please try again later.',
+  keyGenerator: (req) =>
+    req.user?.id ? `review-write:${req.user.id}` : ipKeyGenerator(req.ip || ''),
+});
