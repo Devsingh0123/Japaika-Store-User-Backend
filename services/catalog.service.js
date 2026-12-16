@@ -15,6 +15,7 @@ import {
   getRatingSummariesForProducts,
   getRatingSummaryForProduct,
 } from './review.service.js';
+import { sanitizeCustomerHtml } from '../utils/html.js';
 import { AppError } from '../utils/http.js';
 
 export function resolveMarket(country = DEFAULT_COUNTRY) {
@@ -97,6 +98,45 @@ function formatMediaItem(item) {
     isPrimary: Boolean(item.isPrimary),
     sortOrder: item.sortOrder,
   };
+}
+
+function formatSortedMedia(mediaItems = []) {
+  return [...(mediaItems || [])]
+    .sort(
+      (a, b) =>
+        Number(b.isPrimary) - Number(a.isPrimary) ||
+        a.sortOrder - b.sortOrder ||
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+    )
+    .map(formatMediaItem);
+}
+
+export function formatProductSections(rawSections) {
+  const parsed = parseJsonField(rawSections, []);
+  if (!Array.isArray(parsed)) return [];
+
+  const sections = [];
+  const seenIds = new Set();
+
+  for (let index = 0; index < parsed.length; index += 1) {
+    const entry = parsed[index];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+
+    const heading = typeof entry.heading === 'string' ? entry.heading.trim() : '';
+    const content = sanitizeCustomerHtml(entry.content ?? '');
+    if (!heading || !content) continue;
+
+    const rawId = typeof entry.id === 'string' ? entry.id.trim() : '';
+    let id = rawId || `section-${index + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${index + 1}`;
+    }
+    seenIds.add(id);
+
+    sections.push({ id, heading, content });
+  }
+
+  return sections;
 }
 
 function selectPrimaryMedia(mediaItems) {
@@ -547,7 +587,6 @@ export async function listProducts({
       [Op.or]: [
         { name: { [Op.like]: pattern } },
         { shortDescription: { [Op.like]: pattern } },
-        { description: { [Op.like]: pattern } },
         { slug: { [Op.like]: pattern } },
         sequelize.literal(
           `EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id = Product.id AND pv.is_active = 1 AND pv.deleted_at IS NULL AND ${priceExpr} > 0 AND pv.sku LIKE ${escapedPattern})`
@@ -671,14 +710,7 @@ export async function listProducts({
       const sortedVariants = formatMarketVariants(product.variants, market);
       if (!sortedVariants.length) return null;
 
-      const sortedMedia = [...(product.media || [])]
-        .sort(
-          (a, b) =>
-            Number(b.isPrimary) - Number(a.isPrimary) ||
-            a.sortOrder - b.sortOrder ||
-            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-        )
-        .map(formatMediaItem);
+      const sortedMedia = formatSortedMedia(product.media);
 
       const primaryMedia = selectPrimaryMedia(sortedMedia);
       const { pricing, availability } = buildPricingAndAvailability(product, sortedVariants, market);
@@ -753,14 +785,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
   }
 
-  const media = [...(product.media || [])]
-    .sort(
-      (a, b) =>
-        Number(b.isPrimary) - Number(a.isPrimary) ||
-        a.sortOrder - b.sortOrder ||
-        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-    )
-    .map(formatMediaItem);
+  const media = formatSortedMedia(product.media);
 
   const ratingSummary = await getRatingSummaryForProduct(product.id);
   const { defaultVariantId, marketTax, pricing, availability } = buildPricingAndAvailability(
@@ -778,11 +803,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     isFeatured: Boolean(product.isFeatured),
     isBestSeller: Boolean(product.isBestSeller),
     shortDescription: product.shortDescription || null,
-    description: product.description || null,
-    traditionalSignificance: product.traditionalSignificance || null,
-    wearingInstructions: product.wearingInstructions || null,
-    careInstructions: product.careInstructions || null,
-    specifications: parseJsonField(product.specifications, []),
+    sections: formatProductSections(product.sections),
     variantOptions: parseJsonField(product.variantOptions, []),
     category: formatCategorySummary(category, rootMap),
     media,

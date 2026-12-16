@@ -106,13 +106,19 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       productType: 'variant',
       status: 'active',
       shortDescription: 'Unheated Ceylon Pukhraj stone',
-      description: 'Authentic natural yellow sapphire mined in Sri Lanka.',
-      traditionalSignificance: 'Traditionally associated with Jupiter.',
-      wearingInstructions: 'Wear on the index finger on Thursday morning.',
-      careInstructions: 'Clean gently with lukewarm soapy water.',
-      specifications: [
-        { key: 'Origin', value: 'Sri Lanka (Ceylon)' },
-        { key: 'Treatment', value: 'Unheated' },
+      sections: [
+        {
+          id: 'sec-overview',
+          heading: 'Product Overview',
+          content:
+            '<p>Authentic natural <strong>yellow sapphire</strong> mined in Sri Lanka.</p><script>alert(1)</script>',
+        },
+        {
+          id: 'sec-guidance',
+          heading: 'Wearing & Care Guidance',
+          content:
+            '<ul><li>Wear on the index finger on Thursday morning.</li><li>Clean gently with lukewarm soapy water.</li></ul>',
+        },
       ],
       variantOptions: [{ name: 'Weight', values: ['5 Ratti', '7 Ratti'] }],
       taxes: {
@@ -500,6 +506,9 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(variantItem.pricing.taxRate, '3.00');
       assert.equal(variantItem.primaryMedia.mediaType, 'image');
       assert.equal(variantItem.primaryMedia.mediaPublicId, undefined);
+      assert.equal(variantItem.shortDescription, 'Unheated Ceylon Pukhraj stone');
+      assert.equal(variantItem.sections, undefined);
+      assert.equal(variantItem.description, undefined);
       assert.equal(variantItem.hasCertificate, true);
       assert.equal(variantItem.availability.variantCount, 2);
     });
@@ -689,6 +698,25 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(pIn.id, activeVariantProduct.id);
       assert.equal(pIn.isFeatured, true);
       assert.equal(pIn.isBestSeller, false);
+      assert.equal(pIn.shortDescription, 'Unheated Ceylon Pukhraj stone');
+      assert.deepEqual(pIn.sections, [
+        {
+          id: 'sec-overview',
+          heading: 'Product Overview',
+          content: '<p>Authentic natural <strong>yellow sapphire</strong> mined in Sri Lanka.</p>',
+        },
+        {
+          id: 'sec-guidance',
+          heading: 'Wearing & Care Guidance',
+          content:
+            '<ul><li>Wear on the index finger on Thursday morning.</li><li>Clean gently with lukewarm soapy water.</li></ul>',
+        },
+      ]);
+      assert.equal(pIn.description, undefined);
+      assert.equal(pIn.traditionalSignificance, undefined);
+      assert.equal(pIn.wearingInstructions, undefined);
+      assert.equal(pIn.careInstructions, undefined);
+      assert.equal(pIn.specifications, undefined);
       assert.equal(pIn.pricing.country, 'IN');
       assert.equal(pIn.pricing.currency, 'INR');
       assert.equal(pIn.pricing.price, '20000.00');

@@ -52,6 +52,8 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    - `20261204002600-replace-gst-rate-with-taxes-json.cjs` (`products.taxes` country-keyed JSON + `order_items.tax_label`/`tax_rate`, preserving `hsn_code` and `tax_amount`)
    - `20261208002700-create-reviews.cjs` (`reviews` — product ratings & reviews shared across countries and variants)
    - `20261216002800-rename-category-image-and-add-desktop-image.cjs` (`categories` — renames `image_url`/`image_public_id` in-place to `mobile_image_url`/`mobile_image_public_id` and adds nullable `desktop_image_url`/`desktop_image_public_id`)
+   - `20261216002900-replace-product-content-fields-with-sections-json.cjs` (`products.sections` — replaces fixed `description`, `traditional_significance`, `wearing_instructions`, and `care_instructions` with ordered rich-text `sections` JSON initialized to `[]`, preserving `short_description` and all other product data)
+   - `20261216003000-remove-specifications-from-products.cjs` (`products` — drops `specifications` column without backfilling while preserving `short_description`, `sections`, and all other product data)
 
    To import verified postal code datasets (`.json`, `.csv`, or `.tsv`) into `postal_codes`:
    ```bash

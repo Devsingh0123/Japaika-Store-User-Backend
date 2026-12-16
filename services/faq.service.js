@@ -1,11 +1,8 @@
 import { Op, fn, col } from 'sequelize';
 import { Faq, FAQ_STATUSES } from '../models/index.js';
-import {
-  sanitizeCustomerHtml,
-  toPlainRecord,
-  toIsoOrNull,
-} from './legalPage.service.js';
+import { toPlainRecord, toIsoOrNull } from './legalPage.service.js';
 import { escapeLike } from './catalog.service.js';
+import { sanitizeCustomerHtml } from '../utils/html.js';
 import { AppError } from '../utils/http.js';
 
 export const MAX_FAQ_CATEGORY_LENGTH = 100;

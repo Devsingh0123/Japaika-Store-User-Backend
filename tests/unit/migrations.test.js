@@ -58,6 +58,8 @@ const EXPECTED_MIGRATION_FILES = [
   '20261204002600-replace-gst-rate-with-taxes-json.cjs',
   '20261208002700-create-reviews.cjs',
   '20261216002800-rename-category-image-and-add-desktop-image.cjs',
+  '20261216002900-replace-product-content-fields-with-sections-json.cjs',
+  '20261216003000-remove-specifications-from-products.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -125,8 +127,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 28 migrations / 20 active tables)', () => {
-  it('loads all 28 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 active tables)', () => {
+  it('loads all 30 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -343,8 +345,22 @@ describe('Shared Sequelize migrations compatibility (all 28 migrations / 20 acti
     assert.equal(categories.desktop_image_public_id.allowNull, true);
     assert.equal(categories.desktop_image_public_id.defaultValue, null);
 
-    // Verify products.is_best_seller, products.taxes JSON (gst_rate replaced, hsn_code kept), and order_items snapshot columns
+    // Verify products.sections JSON (legacy prose columns & specifications dropped, short_description kept),
+    // products.is_best_seller, products.taxes JSON (gst_rate replaced, hsn_code kept), and order_items snapshot columns
     const products = qi.activeTables.get('products').columns;
+    assert.ok(products.short_description);
+    assert.ok(products.sections);
+    assert.equal(products.sections.type.key, 'JSON');
+    assert.equal(products.sections.allowNull, false);
+    assert.equal(products.specifications, undefined);
+    assert.equal(products.description, undefined);
+    assert.equal(products.traditional_significance, undefined);
+    assert.equal(products.wearing_instructions, undefined);
+    assert.equal(products.care_instructions, undefined);
+    assert.ok(
+      qi.queries.some((sql) => sql.includes('UPDATE products SET sections = JSON_ARRAY()')),
+      'Migration must initialize existing products.sections to []'
+    );
     assert.ok(products.is_best_seller);
     assert.equal(products.is_best_seller.allowNull, false);
     assert.equal(products.is_best_seller.defaultValue, false);
