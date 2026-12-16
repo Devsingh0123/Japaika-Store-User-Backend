@@ -354,6 +354,27 @@ async function getActiveProductCountsByCategory(visibleIds, country) {
 
 // --- Public Customer Category Services ---
 
+function formatPublicCategoryFields(category, productCount) {
+  return {
+    name: category.name,
+    slug: category.slug,
+    description: category.description || null,
+    mobileImageUrl: category.mobileImageUrl || null,
+    desktopImageUrl: category.desktopImageUrl || null,
+    sortOrder: category.sortOrder,
+    productCount,
+    seo: formatSeo(category),
+  };
+}
+
+function formatPublicSubcategory(sub, directCounts) {
+  return {
+    id: sub.id,
+    parentId: sub.parentId,
+    ...formatPublicCategoryFields(sub, directCounts.get(sub.id) || 0),
+  };
+}
+
 export async function listCategories({ includeEmpty = true, country = DEFAULT_COUNTRY } = {}) {
   const market = resolveMarket(country);
   const { roots, subsByParent, visibleIds } = await loadVisibleCategories();
@@ -363,17 +384,7 @@ export async function listCategories({ includeEmpty = true, country = DEFAULT_CO
 
   for (const root of roots) {
     const rawSubs = subsByParent.get(root.id) || [];
-    let subcategories = rawSubs.map((sub) => ({
-      id: sub.id,
-      parentId: sub.parentId,
-      name: sub.name,
-      slug: sub.slug,
-      description: sub.description || null,
-      imageUrl: sub.imageUrl || null,
-      sortOrder: sub.sortOrder,
-      productCount: directCounts.get(sub.id) || 0,
-      seo: formatSeo(sub),
-    }));
+    let subcategories = rawSubs.map((sub) => formatPublicSubcategory(sub, directCounts));
 
     const subTotal = subcategories.reduce((sum, s) => sum + s.productCount, 0);
     const totalCount = (directCounts.get(root.id) || 0) + subTotal;
@@ -385,13 +396,7 @@ export async function listCategories({ includeEmpty = true, country = DEFAULT_CO
 
     items.push({
       id: root.id,
-      name: root.name,
-      slug: root.slug,
-      description: root.description || null,
-      imageUrl: root.imageUrl || null,
-      sortOrder: root.sortOrder,
-      productCount: totalCount,
-      seo: formatSeo(root),
+      ...formatPublicCategoryFields(root, totalCount),
       subcategories,
     });
   }
@@ -413,17 +418,7 @@ export async function getCategoryBySlug(slug, { country = DEFAULT_COUNTRY } = {}
 
   if (!category.parentId) {
     const rawSubs = subsByParent.get(category.id) || [];
-    const subcategories = rawSubs.map((sub) => ({
-      id: sub.id,
-      parentId: sub.parentId,
-      name: sub.name,
-      slug: sub.slug,
-      description: sub.description || null,
-      imageUrl: sub.imageUrl || null,
-      sortOrder: sub.sortOrder,
-      productCount: directCounts.get(sub.id) || 0,
-      seo: formatSeo(sub),
-    }));
+    const subcategories = rawSubs.map((sub) => formatPublicSubcategory(sub, directCounts));
 
     const productCount =
       (directCounts.get(category.id) || 0) + subcategories.reduce((sum, s) => sum + s.productCount, 0);
@@ -431,13 +426,7 @@ export async function getCategoryBySlug(slug, { country = DEFAULT_COUNTRY } = {}
     return {
       id: category.id,
       parentId: null,
-      name: category.name,
-      slug: category.slug,
-      description: category.description || null,
-      imageUrl: category.imageUrl || null,
-      sortOrder: category.sortOrder,
-      productCount,
-      seo: formatSeo(category),
+      ...formatPublicCategoryFields(category, productCount),
       parent: null,
       subcategories,
     };
@@ -447,13 +436,7 @@ export async function getCategoryBySlug(slug, { country = DEFAULT_COUNTRY } = {}
   return {
     id: category.id,
     parentId: category.parentId,
-    name: category.name,
-    slug: category.slug,
-    description: category.description || null,
-    imageUrl: category.imageUrl || null,
-    sortOrder: category.sortOrder,
-    productCount: directCounts.get(category.id) || 0,
-    seo: formatSeo(category),
+    ...formatPublicCategoryFields(category, directCounts.get(category.id) || 0),
     parent: parent ? { id: parent.id, name: parent.name, slug: parent.slug } : null,
     subcategories: [],
   };

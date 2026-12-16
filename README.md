@@ -49,6 +49,9 @@ Customer-facing REST API for the standalone Japaika E-commerce platform, built w
    - `20261201002300-remove-show-in-footer-from-legal-pages.cjs` (`legal_pages` — drops `show_in_footer` and replaces footer composite index with generic `idx_legal_pages_status_sort`)
    - `20261201002400-create-faqs.cjs` (`faqs` — single-table dynamic FAQs with optional free-form `category`, `draft`/`published` workflow, `sort_order`, admin attribution FKs, and soft delete)
    - `20261202002500-add-is-best-seller-to-products.cjs` (`products.is_best_seller` — admin-curated Best Seller boolean flag `DEFAULT 0` + `idx_products_is_best_seller`, preserving existing products)
+   - `20261204002600-replace-gst-rate-with-taxes-json.cjs` (`products.taxes` country-keyed JSON + `order_items.tax_label`/`tax_rate`, preserving `hsn_code` and `tax_amount`)
+   - `20261208002700-create-reviews.cjs` (`reviews` — product ratings & reviews shared across countries and variants)
+   - `20261216002800-rename-category-image-and-add-desktop-image.cjs` (`categories` — renames `image_url`/`image_public_id` in-place to `mobile_image_url`/`mobile_image_public_id` and adds nullable `desktop_image_url`/`desktop_image_public_id`)
 
    To import verified postal code datasets (`.json`, `.csv`, or `.tsv`) into `postal_codes`:
    ```bash

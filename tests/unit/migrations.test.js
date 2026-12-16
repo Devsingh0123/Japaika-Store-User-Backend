@@ -57,6 +57,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261202002500-add-is-best-seller-to-products.cjs',
   '20261204002600-replace-gst-rate-with-taxes-json.cjs',
   '20261208002700-create-reviews.cjs',
+  '20261216002800-rename-category-image-and-add-desktop-image.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -90,6 +91,16 @@ function createSpyQueryInterface() {
       assert.ok(table, `Cannot changeColumn ${columnName} on missing table ${tableName}`);
       table.columns[columnName] = attribute;
     },
+    async renameColumn(tableName, oldColumnName, newColumnName) {
+      const table = activeTables.get(tableName);
+      assert.ok(table, `Cannot renameColumn ${oldColumnName} on missing table ${tableName}`);
+      assert.ok(
+        table.columns[oldColumnName],
+        `Cannot rename missing column ${oldColumnName} on ${tableName}`
+      );
+      table.columns[newColumnName] = table.columns[oldColumnName];
+      delete table.columns[oldColumnName];
+    },
     async removeColumn(tableName, columnName) {
       const table = activeTables.get(tableName);
       assert.ok(table, `Cannot removeColumn ${columnName} from missing table ${tableName}`);
@@ -114,8 +125,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 27 migrations / 20 active tables)', () => {
-  it('loads all 27 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 28 migrations / 20 active tables)', () => {
+  it('loads all 28 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -316,6 +327,21 @@ describe('Shared Sequelize migrations compatibility (all 27 migrations / 20 acti
         `Expected index ${indexName} on faqs`
       );
     }
+
+    // Verify categories dual image columns (legacy image_url/image_public_id renamed in-place + desktop banner columns added)
+    const categories = qi.activeTables.get('categories').columns;
+    assert.equal(categories.image_url, undefined);
+    assert.equal(categories.image_public_id, undefined);
+    assert.ok(categories.mobile_image_url);
+    assert.equal(categories.mobile_image_url.allowNull, true);
+    assert.ok(categories.mobile_image_public_id);
+    assert.equal(categories.mobile_image_public_id.allowNull, true);
+    assert.ok(categories.desktop_image_url);
+    assert.equal(categories.desktop_image_url.allowNull, true);
+    assert.equal(categories.desktop_image_url.defaultValue, null);
+    assert.ok(categories.desktop_image_public_id);
+    assert.equal(categories.desktop_image_public_id.allowNull, true);
+    assert.equal(categories.desktop_image_public_id.defaultValue, null);
 
     // Verify products.is_best_seller, products.taxes JSON (gst_rate replaced, hsn_code kept), and order_items snapshot columns
     const products = qi.activeTables.get('products').columns;

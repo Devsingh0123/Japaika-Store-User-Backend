@@ -39,8 +39,10 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       name: `Gemstones ${runTag}`,
       slug: slug('gemstones'),
       description: 'Natural certified gemstones',
-      imageUrl: 'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem.jpg',
-      imagePublicId: 'japaika-ecom/categories/gem',
+      mobileImageUrl: 'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem-mobile.jpg',
+      mobileImagePublicId: 'japaika-ecom/categories/gem-mobile',
+      desktopImageUrl: 'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem-desktop.jpg',
+      desktopImagePublicId: 'japaika-ecom/categories/gem-desktop',
       isActive: true,
       sortOrder: 1,
       seoTitle: 'Buy Natural Gemstones',
@@ -53,6 +55,8 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       name: `Yellow Sapphire ${runTag}`,
       slug: slug('yellow-sapphire'),
       description: 'Ceylon Pukhraj stones',
+      mobileImageUrl: 'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/sapphire-mobile.jpg',
+      mobileImagePublicId: 'japaika-ecom/categories/sapphire-mobile',
       isActive: true,
       sortOrder: 1,
       seoTitle: 'Yellow Sapphire (Pukhraj)',
@@ -381,7 +385,20 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.ok(gemIn);
       assert.ok(empty);
       assert.equal(inactive, undefined);
+      assert.equal(
+        gemIn.mobileImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem-mobile.jpg'
+      );
+      assert.equal(
+        gemIn.desktopImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem-desktop.jpg'
+      );
+      assert.equal(gemIn.imageUrl, undefined);
       assert.equal(gemIn.imagePublicId, undefined);
+      assert.equal(gemIn.mobileImagePublicId, undefined);
+      assert.equal(gemIn.desktopImagePublicId, undefined);
+      assert.equal(empty.mobileImageUrl, null);
+      assert.equal(empty.desktopImageUrl, null);
       assert.equal(gemIn.productCount, 3); // 3 products priced in IN
       assert.deepEqual(gemIn.seo, {
         title: 'Buy Natural Gemstones',
@@ -389,6 +406,14 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       });
       assert.equal(gemIn.subcategories.length, 1);
       assert.equal(gemIn.subcategories[0].id, subSapphire.id);
+      assert.equal(
+        gemIn.subcategories[0].mobileImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/sapphire-mobile.jpg'
+      );
+      assert.equal(gemIn.subcategories[0].desktopImageUrl, null);
+      assert.equal(gemIn.subcategories[0].imageUrl, undefined);
+      assert.equal(gemIn.subcategories[0].mobileImagePublicId, undefined);
+      assert.equal(gemIn.subcategories[0].desktopImagePublicId, undefined);
       assert.equal(gemIn.subcategories[0].productCount, 1);
 
       // In US market, India-only outOfStockProduct is excluded from category counts
@@ -412,6 +437,17 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(rootRes.status, 200);
       assert.equal(rootRes.body.data.category.productCount, 3);
       assert.equal(rootRes.body.data.category.subcategories.length, 1);
+      assert.equal(
+        rootRes.body.data.category.mobileImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem-mobile.jpg'
+      );
+      assert.equal(
+        rootRes.body.data.category.desktopImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/gem-desktop.jpg'
+      );
+      assert.equal(rootRes.body.data.category.imageUrl, undefined);
+      assert.equal(rootRes.body.data.category.mobileImagePublicId, undefined);
+      assert.equal(rootRes.body.data.category.desktopImagePublicId, undefined);
 
       const rootUsRes = await request(app).get(`/api/v1/categories/${rootGemstones.slug}?country=us`);
       assert.equal(rootUsRes.status, 200);
@@ -421,6 +457,12 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(subRes.status, 200);
       assert.equal(subRes.body.data.category.parent.id, rootGemstones.id);
       assert.equal(subRes.body.data.category.parent.slug, rootGemstones.slug);
+      assert.equal(
+        subRes.body.data.category.mobileImageUrl,
+        'https://res.cloudinary.com/demo/image/upload/japaika-ecom/categories/sapphire-mobile.jpg'
+      );
+      assert.equal(subRes.body.data.category.desktopImageUrl, null);
+      assert.equal(subRes.body.data.category.imageUrl, undefined);
 
       assert.equal((await request(app).get(`/api/v1/categories/${rootInactive.slug}`)).status, 404);
       assert.equal((await request(app).get(`/api/v1/categories/${subInactive.slug}`)).status, 404);
