@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatProductSections } from '../../services/catalog.service.js';
+import {
+  formatProductSections,
+  hasVisibleProductCategory,
+  resolveProductVisibleCategories,
+} from '../../services/catalog.service.js';
 import { sanitizeCustomerHtml } from '../../utils/html.js';
 
 describe('catalog.service — formatProductSections & shared sanitizeCustomerHtml', () => {
@@ -58,5 +62,86 @@ describe('catalog.service — formatProductSections & shared sanitizeCustomerHtm
       '<h3>Care</h3><p onmouseover="x()">Clean gently</p><iframe src="https://evil.test"></iframe>'
     );
     assert.equal(cleaned, '<h3>Care</h3><p>Clean gently</p>');
+  });
+
+  it('resolves visible product categories, honors primary flag, and falls back when primary is inactive', () => {
+    const rootGem = { id: 'cat-root', parentId: null, name: 'Gemstones', slug: 'gemstones', sortOrder: 1 };
+    const subSapphire = {
+      id: 'cat-sub',
+      parentId: 'cat-root',
+      name: 'Yellow Sapphire',
+      slug: 'yellow-sapphire',
+      sortOrder: 1,
+    };
+    const rootBracelets = {
+      id: 'cat-bracelets',
+      parentId: null,
+      name: 'Bracelets',
+      slug: 'bracelets',
+      sortOrder: 2,
+    };
+
+    const rootMap = new Map([
+      [rootGem.id, rootGem],
+      [rootBracelets.id, rootBracelets],
+    ]);
+    const visibleById = new Map([
+      [rootGem.id, rootGem],
+      [subSapphire.id, subSapphire],
+      [rootBracelets.id, rootBracelets],
+    ]);
+
+    // Primary category is active
+    const activePrimary = resolveProductVisibleCategories(
+      [
+        { categoryId: rootBracelets.id, isPrimary: false },
+        { categoryId: subSapphire.id, isPrimary: true },
+        { categoryId: 'cat-inactive', isPrimary: false },
+      ],
+      visibleById,
+      rootMap
+    );
+    assert.equal(activePrimary.category.id, subSapphire.id);
+    assert.equal(activePrimary.category.parent.id, rootGem.id);
+    assert.deepEqual(
+      activePrimary.categories.map((c) => ({ id: c.id, isPrimary: c.isPrimary })),
+      [
+        { id: subSapphire.id, isPrimary: true },
+        { id: rootBracelets.id, isPrimary: false },
+      ]
+    );
+
+    // Primary category is inactive -> falls back cleanly to first active category by sortOrder/name
+    const fallbackPrimary = resolveProductVisibleCategories(
+      [
+        { categoryId: 'cat-inactive', isPrimary: true },
+        { categoryId: rootBracelets.id, isPrimary: false },
+        { categoryId: rootGem.id, isPrimary: false },
+      ],
+      visibleById,
+      rootMap
+    );
+    assert.equal(fallbackPrimary.category.id, rootGem.id);
+    assert.deepEqual(
+      fallbackPrimary.categories.map((c) => ({ id: c.id, isPrimary: c.isPrimary })),
+      [
+        { id: rootGem.id, isPrimary: true },
+        { id: rootBracelets.id, isPrimary: false },
+      ]
+    );
+
+    // Visibility helper
+    assert.equal(
+      hasVisibleProductCategory(
+        { categoryLinks: [{ categoryId: 'cat-inactive' }, { categoryId: rootBracelets.id }] },
+        visibleById
+      ),
+      true
+    );
+    assert.equal(
+      hasVisibleProductCategory({ categoryLinks: [{ categoryId: 'cat-inactive' }] }, visibleById),
+      false
+    );
+    assert.equal(hasVisibleProductCategory({ categoryLinks: [] }, visibleById), false);
   });
 });

@@ -7,6 +7,7 @@ import {
   sequelize,
   Category,
   Product,
+  ProductCategory,
   ProductVariant,
   ProductMedia,
 } from '../../models/index.js';
@@ -20,6 +21,7 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
   const createdProductIds = [];
 
   let rootGemstones;
+  let rootBracelets;
   let subSapphire;
   let subInactive;
   let rootEmpty;
@@ -49,6 +51,15 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       seoDescription: 'Lab certified Vedic gemstones',
     });
     createdCategoryIds.push(rootGemstones.id);
+
+    rootBracelets = await Category.create({
+      name: `Bracelets ${runTag}`,
+      slug: slug('bracelets'),
+      description: 'Handcrafted gemstone bracelets',
+      isActive: true,
+      sortOrder: 2,
+    });
+    createdCategoryIds.push(rootBracelets.id);
 
     subSapphire = await Category.create({
       parentId: rootGemstones.id,
@@ -98,9 +109,8 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
     });
     createdCategoryIds.push(subUnderInactiveRoot.id);
 
-    // 1. Active Variant Product (priced in both IN and US)
+    // 1. Active Variant Product (priced in both IN and US; assigned to subSapphire [primary], rootGemstones [parent overlap], and rootBracelets)
     activeVariantProduct = await Product.create({
-      categoryId: subSapphire.id,
       name: `Ceylon Yellow Sapphire ${runTag}`,
       slug: slug('ceylon-pukhraj'),
       productType: 'variant',
@@ -217,9 +227,8 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       },
     ]);
 
-    // 2. Active Simple Product (priced in both IN and US; not on sale in IN, on sale in US)
+    // 2. Active Simple Product (priced in both IN and US; assigned to inactive primary + active rootGemstones to verify active fallback)
     activeSimpleProduct = await Product.create({
-      categoryId: rootGemstones.id,
       name: `Alpha Rudraksha Mala ${runTag}`,
       slug: slug('alpha-rudraksha-mala'),
       productType: 'simple',
@@ -263,7 +272,6 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
 
     // 3. Active Out-of-Stock Simple Product (INDIA ONLY — no US pricing -> must never fall back to INR in US)
     outOfStockProduct = await Product.create({
-      categoryId: rootGemstones.id,
       name: `Rare Blue Sapphire ${runTag}`,
       slug: slug('rare-blue-sapphire'),
       productType: 'simple',
@@ -294,7 +302,6 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
 
     // 4. Hidden products: draft, archived, under inactive category, zero active variants
     draftProduct = await Product.create({
-      categoryId: rootGemstones.id,
       name: `Draft Secret Stone ${runTag}`,
       slug: slug('draft-secret-stone'),
       productType: 'simple',
@@ -312,7 +319,6 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
     });
 
     archivedProduct = await Product.create({
-      categoryId: rootGemstones.id,
       name: `Archived Stone ${runTag}`,
       slug: slug('archived-stone'),
       productType: 'simple',
@@ -330,7 +336,6 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
     });
 
     inactiveCategoryProduct = await Product.create({
-      categoryId: subUnderInactiveRoot.id,
       name: `Inactive Parent Product ${runTag}`,
       slug: slug('inactive-parent-prod'),
       productType: 'simple',
@@ -348,7 +353,6 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
     });
 
     noActiveVariantsProduct = await Product.create({
-      categoryId: rootGemstones.id,
       name: `No Active Variants ${runTag}`,
       slug: slug('no-active-variants'),
       productType: 'simple',
@@ -364,6 +368,22 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       isActive: false,
       isDefault: true,
     });
+
+    await ProductCategory.bulkCreate([
+      // Multi-category product: primary in subSapphire, also linked directly to parent rootGemstones (must not double-count!) and rootBracelets
+      { productId: activeVariantProduct.id, categoryId: subSapphire.id, isPrimary: true },
+      { productId: activeVariantProduct.id, categoryId: rootGemstones.id, isPrimary: false },
+      { productId: activeVariantProduct.id, categoryId: rootBracelets.id, isPrimary: false },
+      // Mixed active/inactive categories: inactive primary + active rootGemstones -> stays visible with rootGemstones as resolved primary
+      { productId: activeSimpleProduct.id, categoryId: rootInactive.id, isPrimary: true },
+      { productId: activeSimpleProduct.id, categoryId: rootGemstones.id, isPrimary: false },
+      // Single-category products
+      { productId: outOfStockProduct.id, categoryId: rootGemstones.id, isPrimary: true },
+      { productId: draftProduct.id, categoryId: rootGemstones.id, isPrimary: true },
+      { productId: archivedProduct.id, categoryId: rootGemstones.id, isPrimary: true },
+      { productId: inactiveCategoryProduct.id, categoryId: subUnderInactiveRoot.id, isPrimary: true },
+      { productId: noActiveVariantsProduct.id, categoryId: rootGemstones.id, isPrimary: true },
+    ]);
   });
 
   after(async () => {
@@ -405,7 +425,10 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(gemIn.desktopImagePublicId, undefined);
       assert.equal(empty.mobileImageUrl, null);
       assert.equal(empty.desktopImageUrl, null);
-      assert.equal(gemIn.productCount, 3); // 3 products priced in IN
+      assert.equal(gemIn.productCount, 3); // 3 distinct products priced in IN (activeVariantProduct counted once despite parent+child assignment)
+      const braceletsIn = resIn.body.data.items.find((c) => c.id === rootBracelets.id);
+      assert.ok(braceletsIn);
+      assert.equal(braceletsIn.productCount, 1);
       assert.deepEqual(gemIn.seo, {
         title: 'Buy Natural Gemstones',
         description: 'Lab certified Vedic gemstones',
@@ -510,6 +533,29 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(variantItem.sections, undefined);
       assert.equal(variantItem.description, undefined);
       assert.equal(variantItem.hasCertificate, true);
+      assert.equal(variantItem.category.id, subSapphire.id);
+      assert.deepEqual(
+        variantItem.categories.map((c) => ({ id: c.id, isPrimary: c.isPrimary })),
+        [
+          { id: subSapphire.id, isPrimary: true },
+          { id: rootGemstones.id, isPrimary: false },
+          { id: rootBracelets.id, isPrimary: false },
+        ]
+      );
+      const simpleItem = res.body.data.items.find((p) => p.id === activeSimpleProduct.id);
+      assert.equal(simpleItem.category.id, rootGemstones.id);
+      assert.deepEqual(
+        simpleItem.categories.map((c) => c.id),
+        [rootGemstones.id]
+      );
+
+      // Same product also appears when filtering by its secondary assigned category (rootBracelets)
+      const braceletsRes = await request(app).get(`/api/v1/products?category=${rootBracelets.slug}`);
+      assert.equal(braceletsRes.status, 200);
+      assert.deepEqual(
+        braceletsRes.body.data.items.map((p) => p.id),
+        [activeVariantProduct.id]
+      );
       assert.equal(variantItem.availability.variantCount, 2);
     });
 
@@ -717,6 +763,16 @@ describe('Customer Catalog API integration tests (/api/v1/categories & /api/v1/p
       assert.equal(pIn.wearingInstructions, undefined);
       assert.equal(pIn.careInstructions, undefined);
       assert.equal(pIn.specifications, undefined);
+      assert.equal(pIn.category.id, subSapphire.id);
+      assert.equal(pIn.category.parent.id, rootGemstones.id);
+      assert.deepEqual(
+        pIn.categories.map((c) => ({ id: c.id, isPrimary: c.isPrimary })),
+        [
+          { id: subSapphire.id, isPrimary: true },
+          { id: rootGemstones.id, isPrimary: false },
+          { id: rootBracelets.id, isPrimary: false },
+        ]
+      );
       assert.equal(pIn.pricing.country, 'IN');
       assert.equal(pIn.pricing.currency, 'INR');
       assert.equal(pIn.pricing.price, '20000.00');

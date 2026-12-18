@@ -11,6 +11,7 @@ import {
   UserRefreshToken,
   Category,
   Product,
+  ProductCategory,
   ProductVariant,
   ProductMedia,
   Banner,
@@ -60,6 +61,7 @@ const EXPECTED_MIGRATION_FILES = [
   '20261216002800-rename-category-image-and-add-desktop-image.cjs',
   '20261216002900-replace-product-content-fields-with-sections-json.cjs',
   '20261216003000-remove-specifications-from-products.cjs',
+  '20261217003100-create-product-categories-and-drop-product-category-id.cjs',
 ];
 
 function createSpyQueryInterface() {
@@ -78,8 +80,10 @@ function createSpyQueryInterface() {
     sequelize: {
       async query(sql) {
         queries.push(sql);
+        return [[]];
       },
     },
+    async removeConstraint() {},
     async createTable(tableName, columns, options) {
       activeTables.set(tableName, { columns: { ...columns }, options });
     },
@@ -127,8 +131,8 @@ function createSpyQueryInterface() {
   };
 }
 
-describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 active tables)', () => {
-  it('loads all 30 migrations in deterministic dependency order', () => {
+describe('Shared Sequelize migrations compatibility (all 31 migrations / 21 active tables)', () => {
+  it('loads all 31 migrations in deterministic dependency order', () => {
     const files = fs
       .readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.cjs'))
@@ -137,7 +141,7 @@ describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 acti
     assert.deepEqual(files, EXPECTED_MIGRATION_FILES);
   });
 
-  it('migrates all 20 active tables (including reviews, products.taxes, products.is_best_seller, single-table faqs, legal_pages, and 3-role admins) and rolls back cleanly', async () => {
+  it('migrates all 21 active tables (including product_categories, reviews, products.sections, products.taxes, products.is_best_seller, single-table faqs, legal_pages, and 3-role admins) and rolls back cleanly', async () => {
     const qi = createSpyQueryInterface();
     const SequelizeStub = { ...DataTypes, fn };
 
@@ -169,9 +173,10 @@ describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 acti
       'legal_pages',
       'faqs',
       'reviews',
+      'product_categories',
     ]);
 
-    // Verify InnoDB + utf8mb4 across all 19 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences)
+    // Verify InnoDB + utf8mb4 across all 21 active tables (UUID v4 PK on entity tables; FY natural PK on invoice_sequences; composite PK on product_categories)
     for (const [tableName, { columns, options }] of qi.activeTables.entries()) {
       assert.equal(options.engine, 'InnoDB', `${tableName} must use InnoDB`);
       assert.equal(options.charset, 'utf8mb4', `${tableName} must use utf8mb4`);
@@ -183,6 +188,15 @@ describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 acti
       if (tableName === 'invoice_sequences') {
         assert.equal(columns.financial_year.primaryKey, true);
         assert.equal(columns.last_number.allowNull, false);
+      } else if (tableName === 'product_categories') {
+        assert.equal(columns.product_id.primaryKey, true);
+        assert.equal(columns.product_id.allowNull, false);
+        assert.equal(columns.product_id.type.key, 'CHAR');
+        assert.equal(columns.product_id.type._length, 36);
+        assert.equal(columns.category_id.primaryKey, true);
+        assert.equal(columns.category_id.allowNull, false);
+        assert.equal(columns.category_id.type.key, 'CHAR');
+        assert.equal(columns.category_id.type._length, 36);
       } else {
         assert.equal(columns.id.primaryKey, true, `${tableName}.id must be primaryKey`);
         assert.equal(columns.id.allowNull, false, `${tableName}.id must be NOT NULL`);
@@ -345,9 +359,34 @@ describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 acti
     assert.equal(categories.desktop_image_public_id.allowNull, true);
     assert.equal(categories.desktop_image_public_id.defaultValue, null);
 
+    // Verify products.category_id moved into product_categories join table (many-to-many with is_primary)
+    const products = qi.activeTables.get('products').columns;
+    assert.equal(products.category_id, undefined);
+    const productCategories = qi.activeTables.get('product_categories').columns;
+    assert.deepEqual(productCategories.product_id.references, { model: 'products', key: 'id' });
+    assert.equal(productCategories.product_id.onDelete, 'CASCADE');
+    assert.deepEqual(productCategories.category_id.references, { model: 'categories', key: 'id' });
+    assert.equal(productCategories.category_id.onDelete, 'RESTRICT');
+    assert.equal(productCategories.is_primary.allowNull, false);
+    assert.equal(productCategories.is_primary.defaultValue, false);
+    assert.ok(
+      qi.queries.some((sql) => sql.includes('INSERT INTO product_categories')),
+      'Migration must backfill existing products.category_id rows into product_categories'
+    );
+    for (const indexName of [
+      'idx_product_categories_category_product',
+      'idx_product_categories_product_primary',
+    ]) {
+      assert.ok(
+        qi.indexes.some(
+          (idx) => idx.tableName === 'product_categories' && idx.options?.name === indexName
+        ),
+        `Expected index ${indexName} on product_categories`
+      );
+    }
+
     // Verify products.sections JSON (legacy prose columns & specifications dropped, short_description kept),
     // products.is_best_seller, products.taxes JSON (gst_rate replaced, hsn_code kept), and order_items snapshot columns
-    const products = qi.activeTables.get('products').columns;
     assert.ok(products.short_description);
     assert.ok(products.sections);
     assert.equal(products.sections.type.key, 'JSON');
@@ -436,6 +475,7 @@ describe('Shared Sequelize migrations compatibility (all 30 migrations / 20 acti
       [UserRefreshToken, 'user_refresh_tokens'],
       [Category, 'categories'],
       [Product, 'products'],
+      [ProductCategory, 'product_categories'],
       [ProductVariant, 'product_variants'],
       [ProductMedia, 'product_media'],
       [Banner, 'banners'],

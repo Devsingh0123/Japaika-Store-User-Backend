@@ -7,6 +7,7 @@ import {
   sequelize,
   Category,
   Product,
+  ProductCategory,
   ProductVariant,
   Coupon,
 } from '../../models/index.js';
@@ -45,7 +46,6 @@ describe('Customer Coupon & Browser-Cart Validation API integration tests (/api/
     createdCategoryIds.push(activeCategory.id);
 
     const product1 = await Product.create({
-      categoryId: activeCategory.id,
       name: `Ceylon Sapphire ${runTag}`,
       slug: slug('ceylon-sapphire'),
       productType: 'simple',
@@ -73,7 +73,6 @@ describe('Customer Coupon & Browser-Cart Validation API integration tests (/api/
     });
 
     const product2 = await Product.create({
-      categoryId: activeCategory.id,
       name: `India Only Rudraksha ${runTag}`,
       slug: slug('india-rudraksha'),
       productType: 'simple',
@@ -84,6 +83,11 @@ describe('Customer Coupon & Browser-Cart Validation API integration tests (/api/
       },
     });
     createdProductIds.push(product2.id);
+
+    await ProductCategory.bulkCreate([
+      { productId: product1.id, categoryId: activeCategory.id, isPrimary: true },
+      { productId: product2.id, categoryId: activeCategory.id, isPrimary: true },
+    ]);
 
     indiaOnlyVariant = await ProductVariant.create({
       productId: product2.id,

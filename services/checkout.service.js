@@ -5,6 +5,7 @@ import {
   User,
   UserAddress,
   Product,
+  ProductCategory,
   ProductVariant,
   ProductMedia,
   Coupon,
@@ -26,6 +27,7 @@ import {
   extractMarketPricing,
   extractMarketTax,
   loadVisibleCategories,
+  hasVisibleProductCategory,
 } from './catalog.service.js';
 import {
   toMinorUnits,
@@ -247,7 +249,15 @@ export async function createCheckoutOrder(
     const products = productIds.length
       ? await Product.findAll({
           where: { id: { [Op.in]: productIds } },
-          include: [{ model: ProductMedia, as: 'media', required: false }],
+          include: [
+            { model: ProductMedia, as: 'media', required: false },
+            {
+              model: ProductCategory,
+              as: 'categoryLinks',
+              attributes: ['categoryId'],
+              required: false,
+            },
+          ],
           transaction,
         })
       : [];
@@ -265,8 +275,7 @@ export async function createCheckoutOrder(
         Boolean(variant.isActive) &&
         Boolean(product) &&
         product.status === PRODUCT_STATUSES.ACTIVE &&
-        Boolean(product.categoryId) &&
-        visibleById.has(product.categoryId);
+        hasVisibleProductCategory(product, visibleById);
 
       const marketPrice = isVisible ? extractMarketPricing(variant.prices, market) : null;
 

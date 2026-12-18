@@ -3,6 +3,7 @@ import {
   sequelize,
   Coupon,
   Product,
+  ProductCategory,
   ProductVariant,
   ShippingSetting,
   COUPON_VISIBILITIES,
@@ -13,6 +14,7 @@ import {
   resolveMarket,
   extractMarketPricing,
   loadVisibleCategories,
+  hasVisibleProductCategory,
 } from './catalog.service.js';
 import { AppError } from '../utils/http.js';
 
@@ -233,6 +235,14 @@ export async function validateCartAndCoupon({
             model: Product,
             as: 'product',
             required: false,
+            include: [
+              {
+                model: ProductCategory,
+                as: 'categoryLinks',
+                attributes: ['categoryId'],
+                required: false,
+              },
+            ],
           },
         ],
       })
@@ -255,8 +265,7 @@ export async function validateCartAndCoupon({
       Boolean(variant.isActive) &&
       Boolean(product) &&
       product.status === PRODUCT_STATUSES.ACTIVE &&
-      Boolean(product.categoryId) &&
-      visibleById.has(product.categoryId);
+      hasVisibleProductCategory(product, visibleById);
 
     const marketPrice = isCatalogVisible ? extractMarketPricing(variant.prices, market) : null;
 

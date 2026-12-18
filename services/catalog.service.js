@@ -3,6 +3,7 @@ import {
   sequelize,
   Category,
   Product,
+  ProductCategory,
   ProductVariant,
   ProductMedia,
   PRODUCT_STATUSES,
@@ -41,10 +42,6 @@ function sqlMarketEffectivePrice(country) {
   return `CASE WHEN ${saleExpr} IS NOT NULL AND ${saleExpr} > 0 AND ${saleExpr} < ${priceExpr} THEN ${saleExpr} ELSE ${priceExpr} END`;
 }
 
-function buildActiveMarketVariantExistsSql(country) {
-  return `EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id = Product.id AND pv.is_active = 1 AND pv.deleted_at IS NULL AND ${sqlMarketPrice(country)} > 0)`;
-}
-
 export function parseJsonField(value, fallback = null) {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'string') {
@@ -69,6 +66,56 @@ function formatSeo(entity) {
   return {
     title: entity.seoTitle || null,
     description: entity.seoDescription || null,
+  };
+}
+
+function buildProductCategoryExistsSql(categoryIds) {
+  if (!categoryIds.length) return '1 = 0';
+  const escapedIds = categoryIds.map((id) => sequelize.escape(id)).join(', ');
+  return `EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_id = Product.id AND pc.category_id IN (${escapedIds}))`;
+}
+
+export function hasVisibleProductCategory(product, visibleById) {
+  const links = Array.isArray(product?.categoryLinks) ? product.categoryLinks : [];
+  return links.some((link) => Boolean(link?.categoryId) && visibleById.has(link.categoryId));
+}
+
+export function resolveProductVisibleCategories(categoryLinks, visibleById, rootMap) {
+  const links = Array.isArray(categoryLinks) ? categoryLinks : [];
+  const resolved = [];
+  const seen = new Set();
+
+  for (const link of links) {
+    const catId = link?.categoryId;
+    if (!catId || seen.has(catId)) continue;
+    const cat = visibleById.get(catId);
+    if (!cat) continue;
+    seen.add(catId);
+    resolved.push({
+      cat,
+      isPrimaryFlag: Boolean(link.isPrimary),
+    });
+  }
+
+  resolved.sort(
+    (a, b) =>
+      Number(b.isPrimaryFlag) - Number(a.isPrimaryFlag) ||
+      Number(a.cat.sortOrder || 0) - Number(b.cat.sortOrder || 0) ||
+      String(a.cat.name || '').localeCompare(String(b.cat.name || ''))
+  );
+
+  if (!resolved.length) {
+    return { category: null, categories: [] };
+  }
+
+  const categories = resolved.map((entry, index) => ({
+    ...formatCategorySummary(entry.cat, rootMap),
+    isPrimary: index === 0,
+  }));
+
+  return {
+    category: formatCategorySummary(resolved[0].cat, rootMap),
+    categories,
   };
 }
 
@@ -367,29 +414,53 @@ export async function loadVisibleCategories() {
   };
 }
 
-async function getActiveProductCountsByCategory(visibleIds, country) {
-  const counts = new Map();
-  if (!visibleIds.length) return counts;
+async function getActiveProductIdsByCategory(visibleIds, country) {
+  const productIdsByCategory = new Map();
+  if (!visibleIds.length) return productIdsByCategory;
 
-  const rows = await Product.findAll({
-    attributes: [
-      'categoryId',
-      [sequelize.fn('COUNT', sequelize.col('Product.id')), 'count'],
-    ],
-    where: {
-      status: PRODUCT_STATUSES.ACTIVE,
-      categoryId: { [Op.in]: visibleIds },
-      [Op.and]: [sequelize.literal(buildActiveMarketVariantExistsSql(country))],
-    },
-    group: ['category_id'],
-    raw: true,
-  });
+  const escapedVisibleIds = visibleIds.map((id) => sequelize.escape(id)).join(', ');
+  const priceExpr = sqlMarketPrice(country);
+
+  const [rows] = await sequelize.query(
+    `SELECT DISTINCT pc.category_id AS categoryId, pc.product_id AS productId
+     FROM product_categories pc
+     INNER JOIN products p
+       ON p.id = pc.product_id
+      AND p.status = ${sequelize.escape(PRODUCT_STATUSES.ACTIVE)}
+      AND p.deleted_at IS NULL
+     WHERE pc.category_id IN (${escapedVisibleIds})
+       AND EXISTS (
+         SELECT 1
+         FROM product_variants pv
+         WHERE pv.product_id = p.id
+           AND pv.is_active = 1
+           AND pv.deleted_at IS NULL
+           AND ${priceExpr} > 0
+       )`
+  );
 
   for (const row of rows) {
-    counts.set(row.categoryId, Number(row.count || 0));
+    let set = productIdsByCategory.get(row.categoryId);
+    if (!set) {
+      set = new Set();
+      productIdsByCategory.set(row.categoryId, set);
+    }
+    set.add(row.productId);
   }
 
-  return counts;
+  return productIdsByCategory;
+}
+
+function countDistinctProductsForCategoryIds(categoryIds, productIdsByCategory) {
+  const distinctIds = new Set();
+  for (const catId of categoryIds) {
+    const ids = productIdsByCategory.get(catId);
+    if (!ids) continue;
+    for (const productId of ids) {
+      distinctIds.add(productId);
+    }
+  }
+  return distinctIds.size;
 }
 
 // --- Public Customer Category Services ---
@@ -407,27 +478,29 @@ function formatPublicCategoryFields(category, productCount) {
   };
 }
 
-function formatPublicSubcategory(sub, directCounts) {
+function formatPublicSubcategory(sub, productIdsByCategory) {
   return {
     id: sub.id,
     parentId: sub.parentId,
-    ...formatPublicCategoryFields(sub, directCounts.get(sub.id) || 0),
+    ...formatPublicCategoryFields(sub, productIdsByCategory.get(sub.id)?.size || 0),
   };
 }
 
 export async function listCategories({ includeEmpty = true, country = DEFAULT_COUNTRY } = {}) {
   const market = resolveMarket(country);
   const { roots, subsByParent, visibleIds } = await loadVisibleCategories();
-  const directCounts = await getActiveProductCountsByCategory(visibleIds, market.country);
+  const productIdsByCategory = await getActiveProductIdsByCategory(visibleIds, market.country);
 
   const items = [];
 
   for (const root of roots) {
     const rawSubs = subsByParent.get(root.id) || [];
-    let subcategories = rawSubs.map((sub) => formatPublicSubcategory(sub, directCounts));
+    let subcategories = rawSubs.map((sub) => formatPublicSubcategory(sub, productIdsByCategory));
 
-    const subTotal = subcategories.reduce((sum, s) => sum + s.productCount, 0);
-    const totalCount = (directCounts.get(root.id) || 0) + subTotal;
+    const totalCount = countDistinctProductsForCategoryIds(
+      [root.id, ...rawSubs.map((sub) => sub.id)],
+      productIdsByCategory
+    );
 
     if (!includeEmpty) {
       subcategories = subcategories.filter((s) => s.productCount > 0);
@@ -454,14 +527,16 @@ export async function getCategoryBySlug(slug, { country = DEFAULT_COUNTRY } = {}
     throw new AppError(404, 'CATEGORY_NOT_FOUND', 'Category not found.');
   }
 
-  const directCounts = await getActiveProductCountsByCategory(visibleIds, market.country);
+  const productIdsByCategory = await getActiveProductIdsByCategory(visibleIds, market.country);
 
   if (!category.parentId) {
     const rawSubs = subsByParent.get(category.id) || [];
-    const subcategories = rawSubs.map((sub) => formatPublicSubcategory(sub, directCounts));
+    const subcategories = rawSubs.map((sub) => formatPublicSubcategory(sub, productIdsByCategory));
 
-    const productCount =
-      (directCounts.get(category.id) || 0) + subcategories.reduce((sum, s) => sum + s.productCount, 0);
+    const productCount = countDistinctProductsForCategoryIds(
+      [category.id, ...rawSubs.map((sub) => sub.id)],
+      productIdsByCategory
+    );
 
     return {
       id: category.id,
@@ -476,7 +551,7 @@ export async function getCategoryBySlug(slug, { country = DEFAULT_COUNTRY } = {}
   return {
     id: category.id,
     parentId: category.parentId,
-    ...formatPublicCategoryFields(category, directCounts.get(category.id) || 0),
+    ...formatPublicCategoryFields(category, productIdsByCategory.get(category.id)?.size || 0),
     parent: parent ? { id: parent.id, name: parent.name, slug: parent.slug } : null,
     subcategories: [],
   };
@@ -560,12 +635,12 @@ export async function listProducts({
   }
 
   const andConditions = [
+    sequelize.literal(buildProductCategoryExistsSql(targetCategoryIds)),
     sequelize.literal(`EXISTS (SELECT 1 FROM product_variants pv WHERE ${variantFilterClauses.join(' AND ')})`),
   ];
 
   const where = {
     status: PRODUCT_STATUSES.ACTIVE,
-    categoryId: { [Op.in]: targetCategoryIds },
   };
 
   if (productType) {
@@ -696,6 +771,12 @@ export async function listProducts({
           as: 'media',
           required: false,
         },
+        {
+          model: ProductCategory,
+          as: 'categoryLinks',
+          attributes: ['categoryId', 'isPrimary'],
+          required: false,
+        },
       ],
     }),
     getRatingSummariesForProducts(orderedIds),
@@ -714,7 +795,8 @@ export async function listProducts({
 
       const primaryMedia = selectPrimaryMedia(sortedMedia);
       const { pricing, availability } = buildPricingAndAvailability(product, sortedVariants, market);
-      const cat = visibleById.get(product.categoryId);
+      const { category: primaryCategory, categories: assignedCategories } =
+        resolveProductVisibleCategories(product.categoryLinks, visibleById, rootMap);
 
       return {
         id: product.id,
@@ -724,7 +806,8 @@ export async function listProducts({
         productType: product.productType,
         isFeatured: Boolean(product.isFeatured),
         isBestSeller: Boolean(product.isBestSeller),
-        category: formatCategorySummary(cat, rootMap),
+        category: primaryCategory,
+        categories: assignedCategories,
         primaryMedia,
         pricing,
         availability,
@@ -759,7 +842,7 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     where: {
       slug: normalizedSlug,
       status: PRODUCT_STATUSES.ACTIVE,
-      categoryId: { [Op.in]: visibleIds },
+      [Op.and]: [sequelize.literal(buildProductCategoryExistsSql(visibleIds))],
     },
     include: [
       {
@@ -771,6 +854,12 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
       {
         model: ProductMedia,
         as: 'media',
+        required: false,
+      },
+      {
+        model: ProductCategory,
+        as: 'categoryLinks',
+        attributes: ['categoryId', 'isPrimary'],
         required: false,
       },
     ],
@@ -793,7 +882,8 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     variants,
     market
   );
-  const category = visibleById.get(product.categoryId);
+  const { category: primaryCategory, categories: assignedCategories } =
+    resolveProductVisibleCategories(product.categoryLinks, visibleById, rootMap);
 
   return {
     id: product.id,
@@ -805,7 +895,8 @@ export async function getProductBySlug(slug, { country = DEFAULT_COUNTRY } = {})
     shortDescription: product.shortDescription || null,
     sections: formatProductSections(product.sections),
     variantOptions: parseJsonField(product.variantOptions, []),
-    category: formatCategorySummary(category, rootMap),
+    category: primaryCategory,
+    categories: assignedCategories,
     media,
     certificate: formatCertificate(product),
     tax: {

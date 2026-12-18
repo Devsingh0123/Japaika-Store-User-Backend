@@ -9,6 +9,7 @@ import {
   UserAddress,
   Category,
   Product,
+  ProductCategory,
   ProductVariant,
   ProductMedia,
   Coupon,
@@ -127,7 +128,6 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
     createdCategoryIds.push(category.id);
 
     const p1 = await Product.create({
-      categoryId: category.id,
       name: `Certified Yellow Sapphire ${runTag}`,
       slug: slug('yellow-sapphire'),
       productType: 'simple',
@@ -166,7 +166,6 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
     });
 
     const p2 = await Product.create({
-      categoryId: category.id,
       name: `Tulsi Mala ${runTag}`,
       slug: slug('tulsi-mala'),
       productType: 'simple',
@@ -177,6 +176,11 @@ describe('Checkout & Razorpay Payments (INR & USD) integration tests (/api/v1/ch
       },
     });
     createdProductIds.push(p2.id);
+
+    await ProductCategory.bulkCreate([
+      { productId: p1.id, categoryId: category.id, isPrimary: true },
+      { productId: p2.id, categoryId: category.id, isPrimary: true },
+    ]);
 
     // Below $150 US free-shipping threshold ($40) to test $15 US flat shipping charge
     lowDollarVariant = await ProductVariant.create({

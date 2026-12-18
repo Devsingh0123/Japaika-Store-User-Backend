@@ -8,6 +8,7 @@ import {
   User,
   Category,
   Product,
+  ProductCategory,
   ProductVariant,
   Order,
   OrderItem,
@@ -113,7 +114,6 @@ describe('Ratings & Reviews API integration tests (/api/v1/products/:slug/review
     createdCategoryIds.push(category.id);
 
     productA = await Product.create({
-      categoryId: category.id,
       name: `Ceylon Yellow Sapphire ${runTag}`,
       slug: slug('yellow-sapphire'),
       productType: 'variant',
@@ -125,7 +125,6 @@ describe('Ratings & Reviews API integration tests (/api/v1/products/:slug/review
       publishedAt: new Date('2026-12-01T08:00:00.000Z'),
     });
     productB = await Product.create({
-      categoryId: category.id,
       name: `Nepali Rudraksha Mala ${runTag}`,
       slug: slug('rudraksha-mala'),
       productType: 'simple',
@@ -137,7 +136,6 @@ describe('Ratings & Reviews API integration tests (/api/v1/products/:slug/review
       publishedAt: new Date('2026-12-01T09:00:00.000Z'),
     });
     draftProduct = await Product.create({
-      categoryId: category.id,
       name: `Draft Coral Ring ${runTag}`,
       slug: slug('draft-coral'),
       productType: 'simple',
@@ -148,6 +146,12 @@ describe('Ratings & Reviews API integration tests (/api/v1/products/:slug/review
       },
     });
     createdProductIds.push(productA.id, productB.id, draftProduct.id);
+
+    await ProductCategory.bulkCreate([
+      { productId: productA.id, categoryId: category.id, isPrimary: true },
+      { productId: productB.id, categoryId: category.id, isPrimary: true },
+      { productId: draftProduct.id, categoryId: category.id, isPrimary: true },
+    ]);
 
     variantA1 = await ProductVariant.create({
       productId: productA.id,
