@@ -803,17 +803,18 @@ export function renderInvoicePdfBuffer(invoice, options = {}) {
     y = drawTableHeader(y);
     for (const item of invoice.items) {
       const productName = String(item.productName || 'Item');
-      const subParts = [item.variantTitle, item.sku ? `SKU: ${item.sku}` : null].filter(Boolean).join('  ·  ');
+      const rawVariantTitle = String(item.variantTitle || '').trim();
+      const subText = rawVariantTitle.toLowerCase() === 'default' ? '' : rawVariantTitle;
       const nameH = doc.font('Helvetica-Bold').fontSize(8.5).heightOfString(productName, { width: cols[1].w - 4 });
-      const subH = subParts ? doc.font('Helvetica').fontSize(7.3).heightOfString(subParts, { width: cols[1].w - 4 }) + 1.5 : 0;
+      const subH = subText ? doc.font('Helvetica').fontSize(7.3).heightOfString(subText, { width: cols[1].w - 4 }) + 1.5 : 0;
       if (y + Math.max(nameH + subH, 20) + 20 > CONTENT_BOTTOM_Y) y = startNewPage(true);
 
       const startY = y;
       doc.font('Helvetica').fontSize(8.5).fillColor(C.muted).text(String(item.srNo), cols[0].x + 2, startY, { width: cols[0].w - 4 });
       doc.font('Helvetica-Bold').fontSize(8.5).fillColor(C.ink).text(productName, cols[1].x + 2, startY, { width: cols[1].w - 4 });
       let dy = doc.y + 1.5;
-      if (subParts) {
-        doc.font('Helvetica').fontSize(7.3).fillColor(C.muted).text(subParts, cols[1].x + 2, dy, { width: cols[1].w - 4 });
+      if (subText) {
+        doc.font('Helvetica').fontSize(7.3).fillColor(C.muted).text(subText, cols[1].x + 2, dy, { width: cols[1].w - 4 });
         dy = doc.y;
       }
 
