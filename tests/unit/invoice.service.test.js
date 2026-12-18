@@ -346,4 +346,191 @@ describe('invoice.service unit tests', () => {
       100
     );
   });
+
+  it('renders Swiss Minimal PDFs for inter-state IGST, refunded/cancelled, COD, missing assets, and multi-page orders', async () => {
+    const baseSeller = {
+      legalName: 'Japaika Wellness Pvt. Ltd.',
+      gstin: '08AABCJ1234F1Z5',
+      pan: 'AABCJ1234F',
+      addressLine1: '104 Heritage Tower',
+      city: 'Jaipur',
+      district: 'Jaipur', // Duplicate district should not break rendering
+      state: 'Rajasthan',
+      postalCode: '302003',
+      country: 'IN',
+      email: 'billing@japaika.com',
+      phone: null,
+    };
+
+    const countPdfPages = (buf) => (buf.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
+
+    // 1. Inter-state IGST with non-zero shipping & no coupon discount
+    const igstInvoice = buildInvoiceData(
+      {
+        orderNumber: 'JPK-20261218-IGST01',
+        invoiceNumber: 'JPK/26-27/00101',
+        status: 'confirmed',
+        country: 'IN',
+        currency: 'INR',
+        paymentMethod: 'razorpay',
+        paymentStatus: 'paid',
+        razorpayPaymentId: 'pay_igst_001',
+        paidAt: new Date('2026-12-18T19:00:00.000Z'), // 00:30 IST next day
+        subtotalAmount: '5000.00',
+        discountAmount: '0.00',
+        shippingAmount: '150.00',
+        taxAmount: '145.63',
+        grandTotalAmount: '5150.00',
+        shippingAddress: {
+          fullName: 'Rohan Mehta',
+          city: 'Mumbai',
+          district: 'Mumbai',
+          state: 'Maharashtra',
+          postalCode: '400001',
+          country: 'IN',
+        },
+        items: [
+          {
+            productName: 'Blue Sapphire (Neelam)',
+            variantTitle: '4 Ratti',
+            sku: 'NEEL-4R',
+            hsnCode: '7103',
+            taxLabel: 'GST',
+            taxRate: '3.00',
+            quantity: 1,
+            unitPrice: '5000.00',
+            unitEffectivePrice: '5000.00',
+            lineTotal: '5000.00',
+            taxAmount: '145.63',
+          },
+        ],
+      },
+      baseSeller
+    );
+
+    const igstPdf = await renderInvoicePdfBuffer(igstInvoice);
+    assert.equal(igstPdf.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.equal(countPdfPages(igstPdf), 1);
+
+    // 2. Cancelled & refunded invoice + COD null payment ID
+    const refundedInvoice = buildInvoiceData(
+      {
+        orderNumber: 'JPK-20261218-RFND01',
+        invoiceNumber: 'JPK/26-27/00102',
+        status: 'cancelled',
+        country: 'IN',
+        currency: 'INR',
+        paymentMethod: 'razorpay',
+        paymentStatus: 'refunded',
+        razorpayPaymentId: 'pay_rfnd_001',
+        paidAt: new Date('2026-12-18T08:00:00.000Z'),
+        refundAmount: '5000.00',
+        razorpayRefundId: 'rfnd_test_001',
+        refundedAt: new Date('2026-12-18T12:00:00.000Z'),
+        subtotalAmount: '5000.00',
+        discountAmount: '0.00',
+        shippingAmount: '0.00',
+        taxAmount: '145.63',
+        grandTotalAmount: '5000.00',
+        shippingAddress: { fullName: 'Meera Nair', state: 'Rajasthan', country: 'IN' },
+        items: igstInvoice.items.map((item) => ({
+          ...item,
+          lineTotal: item.grossLineTotal,
+        })),
+      },
+      baseSeller
+    );
+    const refundedPdf = await renderInvoicePdfBuffer(refundedInvoice);
+    assert.equal(refundedPdf.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.equal(countPdfPages(refundedPdf), 1);
+
+    const codInvoice = buildInvoiceData(
+      {
+        orderNumber: 'JPK-20261218-COD001',
+        invoiceNumber: 'JPK/26-27/00103',
+        status: 'confirmed',
+        country: 'IN',
+        currency: 'INR',
+        paymentMethod: 'cod',
+        paymentStatus: 'pending',
+        paidAt: null,
+        razorpayPaymentId: null,
+        subtotalAmount: '1000.00',
+        discountAmount: '0.00',
+        shippingAmount: '0.00',
+        taxAmount: '29.13',
+        grandTotalAmount: '1000.00',
+        shippingAddress: { fullName: 'Amit Verma', state: 'Rajasthan', country: 'IN' },
+        items: [
+          {
+            productName: 'Rudraksha Bracelet',
+            sku: 'RUD-BR',
+            hsnCode: '7117',
+            taxLabel: 'GST',
+            taxRate: '3.00',
+            quantity: 1,
+            unitPrice: '1000.00',
+            unitEffectivePrice: '1000.00',
+            lineTotal: '1000.00',
+            taxAmount: '29.13',
+          },
+        ],
+      },
+      baseSeller
+    );
+    // Missing assets directory must degrade gracefully without throwing
+    const codNoAssetsPdf = await renderInvoicePdfBuffer(codInvoice, {
+      assetsDir: '/nonexistent-japaika-invoice-assets',
+    });
+    assert.equal(codNoAssetsPdf.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.equal(countPdfPages(codNoAssetsPdf), 1);
+
+    // 3. Multi-page invoice (22 line items) must paginate cleanly with no spurious blank pages
+    const manyItems = Array.from({ length: 22 }, (_, i) => ({
+      productName: `Certified Natural Gemstone Item #${i + 1}`,
+      variantTitle: `Variant ${i + 1} · Unheated`,
+      sku: `JPK-GEM-${String(i + 1).padStart(3, '0')}`,
+      hsnCode: i % 2 === 0 ? '7103' : '7117',
+      taxLabel: 'GST',
+      taxRate: i % 2 === 0 ? '3.00' : '5.00',
+      quantity: 1,
+      unitPrice: '1000.00',
+      unitEffectivePrice: '1000.00',
+      lineTotal: '1000.00',
+      taxAmount: i % 2 === 0 ? '29.13' : '47.62',
+    }));
+
+    const multiPageInvoice = buildInvoiceData(
+      {
+        orderNumber: 'JPK-20261218-MULTI1',
+        invoiceNumber: 'JPK/26-27/00104',
+        status: 'confirmed',
+        country: 'IN',
+        currency: 'INR',
+        paymentMethod: 'razorpay',
+        paymentStatus: 'paid',
+        razorpayPaymentId: 'pay_multi_001',
+        paidAt: new Date('2026-12-18T10:00:00.000Z'),
+        subtotalAmount: '22000.00',
+        discountAmount: '0.00',
+        shippingAmount: '0.00',
+        taxAmount: '844.25',
+        grandTotalAmount: '22000.00',
+        shippingAddress: {
+          fullName: 'Ananya Sharma',
+          addressLine1: 'Flat 402, Lotus Residency',
+          city: 'Jaipur',
+          state: 'Rajasthan',
+          postalCode: '302001',
+          country: 'IN',
+        },
+        items: manyItems,
+      },
+      baseSeller
+    );
+
+    const multiPagePdf = await renderInvoicePdfBuffer(multiPageInvoice);
+    assert.equal(multiPagePdf.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.equal(countPdfPages(multiPagePdf), 3);
+  });
 });
